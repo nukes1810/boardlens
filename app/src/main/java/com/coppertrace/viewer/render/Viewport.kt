@@ -11,6 +11,9 @@ import kotlin.math.sin
  *
  * `screen = offset + canvasCentre + rotate(mirror(board) - centreBoard) * scale`
  *
+ * with the y term subtracted, because board coordinates point up (as they do in
+ * GenCAD and every CAD tool) and screen coordinates point down.
+ *
  * Board units are mil for .brd files, so [scale] is pixels per mil.
  */
 class Viewport {
@@ -75,18 +78,22 @@ class Viewport {
         val dx = bx - centreBoardX
         val dy = y - centreBoardY
         val ry = dx * sinRad + dy * cosRad
-        return offsetY + canvasHeight / 2f + ry * scale
+        // Board +y is up and screen +y is down, so the rotated offset is subtracted.
+        // Without it the card is drawn upside down: on MS-V388 the PCIe edge
+        // fingers of CN5001, which sit at y = -91 along the bottom of the card,
+        // came out along the top, and the bracket tab hung off the top-left corner.
+        return offsetY + canvasHeight / 2f - ry * scale
     }
 
     /** Inverse transform; result is written to `out[0]`/`out[1]`. */
     fun screenToBoard(sx: Float, sy: Float, out: FloatArray) {
         trig()
-        val dx = (sx - offsetX - canvasWidth / 2f) / scale
-        val dy = (sy - offsetY - canvasHeight / 2f) / scale
-        val rx = dx * cosRad + dy * sinRad
-        val ry = -dx * sinRad + dy * cosRad
-        var x = rx + centreBoardX
-        val y = ry + centreBoardY
+        val rx = (sx - offsetX - canvasWidth / 2f) / scale
+        val ry = -(sy - offsetY - canvasHeight / 2f) / scale
+        val dx = rx * cosRad + ry * sinRad
+        val dy = -rx * sinRad + ry * cosRad
+        var x = dx + centreBoardX
+        val y = dy + centreBoardY
         if (mirrored) x = -x
         out[0] = x
         out[1] = y
@@ -157,7 +164,7 @@ class Viewport {
         val rx = dx * cosRad - dy * sinRad
         val ry = dx * sinRad + dy * cosRad
         offsetX = -rx * scale
-        offsetY = -ry * scale
+        offsetY = ry * scale
     }
 
     fun zoomPercent(): Int {

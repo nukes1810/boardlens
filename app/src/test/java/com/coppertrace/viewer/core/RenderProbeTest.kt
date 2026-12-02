@@ -51,6 +51,9 @@ class RenderProbeTest {
     private var viaTop = Color(0xFFD2603C.toInt())
     private var viaBottom = Color(0xFF3C7FD2.toInt())
     private var mechC = Color(0x6E8290)
+    /** Set while the probe wants every draw call that lands off the board named. */
+    private var reportOffBoard = false
+    private var offBoardReports = 0
     private var pourTop = Color(0xD2, 0x60, 0x3C, 0x40)
     private var pourBottom = Color(0x3C, 0x7F, 0xD2, 0x40)
 
@@ -123,6 +126,24 @@ class RenderProbeTest {
             println("wrote p_$name.png  ${img.width}x${img.height}")
         }
 
+        /**
+         * Names anything a draw call puts outside the box of the edge the file
+         * itself draws. Only used for the fit view, and only when the pixel scan
+         * has already proved something is out there.
+         */
+        fun noteOffBoard(vp: View, x1: Float, y1: Float, x2: Float, y2: Float, what: String) {
+            if (!reportOffBoard) return
+            val e = b.edgeBox
+            if (x1 >= e[0] && x2 <= e[2] && y1 >= e[1] && y2 <= e[3]) return
+            if (offBoardReports++ >= 40) return
+            println(String.format(
+                Locale.US, "  off board: %-22s board x %.0f..%.0f y %.0f..%.0f  screen %d,%d..%d,%d",
+                what, x1, x2, y1, y2,
+                min(vp.sx(x1), vp.sx(x2)).toInt(), min(vp.sy(y1), vp.sy(y2)).toInt(),
+                max(vp.sx(x1), vp.sx(x2)).toInt(), max(vp.sy(y1), vp.sy(y2)).toInt(),
+            ))
+        }
+
         fun drawOutline(g: java.awt.Graphics2D, vp: View, color: Int = edgeC.rgb, width: Float = 1.5f) {
             g.color = Color(color, true)
             g.stroke = BasicStroke(width)
@@ -146,6 +167,12 @@ class RenderProbeTest {
                 var i = from * 4
                 val stop = min(until * 4, s.size - 4)
                 while (i + 3 <= stop) {
+                    noteOffBoard(
+                        vp,
+                        min(s[i], s[i + 2]).toFloat(), min(s[i + 1], s[i + 3]).toFloat(),
+                        max(s[i], s[i + 2]).toFloat(), max(s[i + 1], s[i + 3]).toFloat(),
+                        if (from == 0) "edge segment" else "artwork segment",
+                    )
                     g.drawLine(
                         vp.sx(s[i].toFloat()).toInt(), vp.sy(s[i + 1].toFloat()).toInt(),
                         vp.sx(s[i + 2].toFloat()).toInt(), vp.sy(s[i + 3].toFloat()).toInt()
@@ -189,6 +216,15 @@ class RenderProbeTest {
                 // Upstream treats the stored diameter as a radius, and the app
                 // matches that, so the probe has to as well.
                 val r = max(1.2f, b.pinDiameter[p] * vp.scale)
+                run {
+                    val rx = if (b.pinPadRect(p)) b.pinPadW[p] * 0.5f else b.pinDiameter[p]
+                    val ry = if (b.pinPadRect(p)) b.pinPadH[p] * 0.5f else b.pinDiameter[p]
+                    val owner = b.pinComp[p]
+                    noteOffBoard(
+                        vp, b.pinX[p] - rx, b.pinY[p] - ry, b.pinX[p] + rx, b.pinY[p] + ry,
+                        "pad $p '${b.pinNumber(p)}' owner=${if (owner >= 0) b.compName(owner) else "-"}",
+                    )
+                }
                 if (b.pinVia(p)) {
                     if (r < 1.6f) continue
                     g.stroke = BasicStroke(1.4f)
@@ -271,10 +307,20 @@ class RenderProbeTest {
                         g.font = Font("SansSerif", Font.PLAIN, size.toInt())
                         g.color = partText
                         val tw = g.fontMetrics.stringWidth(label)
+                        val lx = vp.sx(b.compCenterX[c]) - tw / 2f
+                        val ly = vp.sy(b.compCenterY[c]) + size / 3f
+                        noteOffBoard(
+                            vp,
+                            vp.originX + lx / vp.scale,
+                            vp.originY + (vp.h - ly - size) / vp.scale,
+                            vp.originX + (lx + tw) / vp.scale,
+                            vp.originY + (vp.h - ly + size) / vp.scale,
+                            "label ${b.compName(c)} size=${size.toInt()}",
+                        )
                         g.drawString(
                             label,
-                            vp.sx(b.compCenterX[c]) - tw / 2f,
-                            vp.sy(b.compCenterY[c]) + size / 3f,
+                            lx,
+                            ly,
                         )
                     }
                 }
@@ -332,7 +378,10 @@ class RenderProbeTest {
                 originY = cy - ph / (2f * efit),
             )
             var img: BufferedImage? = null
+            reportOffBoard = true
+            offBoardReports = 0
             canvas(pw, ph).let { (i, g) -> drawAll(edgeVp, g, labels = true); g.dispose(); img = i; save(i, "lightfit") }
+            reportOffBoard = false
 
             // The clip is the part that could go silently wrong, so it is checked on
             // the pixels: no mechanical-pad stroke may land outside the board's own
@@ -367,6 +416,55 @@ class RenderProbeTest {
                     0,
                     outside,
                 )
+            }
+
+            // Then the wider question: is anything at all drawn outside the edge?
+            // A phone screenshot showed a comb of bars that read as sitting off the
+            // card, so the margin band around the board is scanned and whatever is
+            // out there is named by its colour.
+            img?.let { image ->
+                val band = 90
+                val left = min(edgeVp.sx(eb[0]), edgeVp.sx(eb[2])).toInt()
+                val right = max(edgeVp.sx(eb[0]), edgeVp.sx(eb[2])).toInt()
+                val top = min(edgeVp.sy(eb[1]), edgeVp.sy(eb[3])).toInt()
+                val bottom = max(edgeVp.sy(eb[1]), edgeVp.sy(eb[3])).toInt()
+                val bgRgb = bg.rgb
+                // colour -> pixels, and that colour's own screen bbox, so each thing
+                // found out there can be named and located.
+                val counts = HashMap<Int, IntArray>()
+                var ink = 0
+                for (y in max(0, top - band)..min(image.height - 1, bottom + band)) {
+                    for (x in max(0, left - band)..min(image.width - 1, right + band)) {
+                        if (x in left..right && y in top..bottom) continue
+                        val argb = image.getRGB(x, y) and 0xFFFFFF
+                        if (abs(((argb shr 16) and 0xFF) - ((bgRgb shr 16) and 0xFF)) <= 6 &&
+                            abs(((argb shr 8) and 0xFF) - ((bgRgb shr 8) and 0xFF)) <= 6 &&
+                            abs((argb and 0xFF) - (bgRgb and 0xFF)) <= 6
+                        ) continue
+                        ink++
+                        val box = counts.getOrPut(argb) {
+                            intArrayOf(Int.MAX_VALUE, -1, Int.MAX_VALUE, -1, 0)
+                        }
+                        box[4]++
+                        if (x < box[0]) box[0] = x
+                        if (x > box[1]) box[1] = x
+                        if (y < box[2]) box[2] = y
+                        if (y > box[3]) box[3] = y
+                    }
+                }
+                println("ink outside the edge box: $ink pixels in a ${band}px band")
+                println(String.format(
+                    Locale.US, "  edge box screen %d,%d .. %d,%d", left, top, right, bottom
+                ))
+                for ((rgb, box) in counts.entries.sortedByDescending { it.value[4] }.take(8)) {
+                    println(String.format(
+                        Locale.US, "  #%06X  %5d px  screen %d,%d..%d,%d  board x %.0f..%.0f y %.0f..%.0f",
+                        rgb, box[4], box[0], box[2], box[1], box[3],
+                        edgeVp.originX + box[0] / edgeVp.scale, edgeVp.originX + box[1] / edgeVp.scale,
+                        edgeVp.originY + (image.height - box[3]) / edgeVp.scale,
+                        edgeVp.originY + (image.height - box[2]) / edgeVp.scale,
+                    ))
+                }
             }
         }
 
