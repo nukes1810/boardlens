@@ -35,18 +35,38 @@ class RenderProbeTest {
         fun sy(y: Float) = h - (y - originY) * scale
     }
 
-    // The app's Dark palette, as BoardPalette.Dark.
-    private val bg = Color(0x07090A)
-    private val edgeC = Color(0x31404A)
-    private val artworkC = Color(0x31404A, true).let { Color(it.red, it.green, it.blue, 0x4D) }
-    private val partStroke = Color(0x8FA3AE)
-    private val partFill = Color(0x1A2430)
-    private val partText = Color(0xFFBFD4E0.toInt())
-    private val pinC = Color(0xFFE9B38C.toInt())
-    private val copperTop = Color(0xFFD2603C.toInt())
-    private val copperBottom = Color(0xFF3C7FD2.toInt())
-    private val pourTop = Color(0xD2, 0x60, 0x3C, 0x40)
-    private val pourBottom = Color(0x3C, 0x7F, 0xD2, 0x40)
+    // The app's Dark palette, as BoardPalette.Dark. These are vars because the
+    // probe renders the same board twice: once in each canvas scheme.
+    private var bg = Color(0x07090A)
+    private var edgeC = Color(0x31404A)
+    private var artworkC = Color(0x31404A, true).let { Color(it.red, it.green, it.blue, 0x4D) }
+    private var partStroke = Color(0x8FA3AE)
+    private var partFill = Color(0x1A2430)
+    private var partText = Color(0xFFBFD4E0.toInt())
+    private var pinC = Color(0xFFE9B38C.toInt())
+    private var copperTop = Color(0xFFD2603C.toInt())
+    private var copperBottom = Color(0xFF3C7FD2.toInt())
+    private var viaTop = Color(0xFFD2603C.toInt())
+    private var viaBottom = Color(0xFF3C7FD2.toInt())
+    private var pourTop = Color(0xD2, 0x60, 0x3C, 0x40)
+    private var pourBottom = Color(0x3C, 0x7F, 0xD2, 0x40)
+
+    /** Switches the probe over to BoardPalette.Light. */
+    private fun useLightPalette() {
+        bg = Color(0xF2F3F5)
+        edgeC = Color(0x2B3138)
+        artworkC = Color(0x2B3138, true).let { Color(it.red, it.green, it.blue, 0x2E) }
+        partStroke = Color(0x6B7480)
+        partFill = Color(0xE7E9EC)
+        partText = Color(0xFF12171C.toInt())
+        pinC = Color(0xFF23282E.toInt())
+        copperTop = Color(0xC2, 0x60, 0x3C, 0x66)
+        copperBottom = Color(0x3C, 0x6F, 0xC2, 0x66)
+        pourTop = Color(0xC2, 0x60, 0x3C, 0x2E)
+        pourBottom = Color(0x3C, 0x7F, 0xD2, 0x2E)
+        viaTop = Color(0xC2, 0x60, 0x3C, 0x73)
+        viaBottom = Color(0x3C, 0x6F, 0xD2, 0x73)
+    }
 
     @Test
     fun renderLayers() {
@@ -154,17 +174,30 @@ class RenderProbeTest {
         }
 
         fun drawPads(g: java.awt.Graphics2D, vp: View) {
-            g.color = pinC
+            // Vias are rings in the layer colour, not filled pads, and a ring under
+            // a pixel and a half of radius is not drawn: both exactly as
+            // BoardRenderer does it. Drawing them as dark dots at full size is why
+            // this probe used to look cleaner than the phone.
             for (p in 0 until b.pinCount) {
                 val px = vp.sx(b.pinX[p])
                 val py = vp.sy(b.pinY[p])
                 if (px < -20 || py < -20 || px > vp.w + 20 || py > vp.h + 20) continue
+                // Upstream treats the stored diameter as a radius, and the app
+                // matches that, so the probe has to as well.
+                val r = max(1.2f, b.pinDiameter[p] * vp.scale)
+                if (b.pinVia(p)) {
+                    if (r < 1.6f) continue
+                    g.stroke = BasicStroke(1.4f)
+                    g.color = if (b.pinSide(p) == BoardModel.SIDE_BOTTOM) viaBottom else viaTop
+                    g.drawOval((px - r).toInt(), (py - r).toInt(), (2 * r).toInt(), (2 * r).toInt())
+                    continue
+                }
+                g.color = pinC
                 if (b.pinPadRect(p)) {
                     val rw = max(1f, b.pinPadW[p] * vp.scale)
                     val rh = max(1f, b.pinPadH[p] * vp.scale)
                     g.fillRect((px - rw / 2).toInt(), (py - rh / 2).toInt(), rw.toInt(), rh.toInt())
                 } else {
-                    val r = max(1.2f, b.pinDiameter[p] * vp.scale * 0.5f)
                     g.fillOval((px - r).toInt(), (py - r).toInt(), (2 * r).toInt(), (2 * r).toInt())
                 }
             }
@@ -235,6 +268,13 @@ class RenderProbeTest {
         val zx = 3000f; val zy = 2000f
         val zoom = View(pw, ph, fit * 6f, b, zx - pw / (fit * 12f), zy - ph / (fit * 12f))
         canvas(pw, ph).let { (img, g) -> drawAll(zoom, g, labels = true); g.dispose(); save(img, "zoom") }
+
+        // --- the same two views in the light canvas scheme, labels on at fit --
+        // This is the TraceBoard comparison: dark pads and readable designators
+        // on near-white, at the zoom where the dark scheme becomes an orange mass.
+        useLightPalette()
+        canvas(pw, ph).let { (img, g) -> drawAll(fitVp, g, labels = true); g.dispose(); save(img, "light") }
+        canvas(pw, ph).let { (img, g) -> drawAll(zoom, g, labels = true); g.dispose(); save(img, "lightzoom") }
 
         // --- one layer at a time, exaggerated, for diagnosis -----------------
         val w = 1400

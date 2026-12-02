@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -44,6 +46,7 @@ import com.coppertrace.viewer.R
 import com.coppertrace.viewer.core.BoardModel
 import com.coppertrace.viewer.core.MeasurePoint
 import com.coppertrace.viewer.core.Measurement
+import com.coppertrace.viewer.core.ViewSettings
 import com.coppertrace.viewer.render.BoardCanvas
 import com.coppertrace.viewer.render.BoardPalette
 import com.coppertrace.viewer.render.BoardRenderer
@@ -57,7 +60,13 @@ import kotlinx.coroutines.delay
 @Composable
 fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
     val board = viewModel.board
-    val palette = BoardPalette.Dark
+
+    // Canvas scheme and layer switches are the user's, remembered between runs:
+    // nobody wants to re-tune the view every time a board opens.
+    val context = LocalContext.current
+    val settings = remember(context) { ViewSettings(context) }
+    var lightCanvas by remember { mutableStateOf(settings.lightCanvas) }
+    val palette = if (lightCanvas) BoardPalette.Light else BoardPalette.Dark
 
     val viewport = remember { Viewport() }
     val revision = remember { mutableIntStateOf(0) }
@@ -72,10 +81,10 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
     var showLicences by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    var showPins by remember { mutableStateOf(true) }
-    var showLabels by remember { mutableStateOf(true) }
-    var showCopper by remember { mutableStateOf(true) }
-    var showPours by remember { mutableStateOf(true) }
+    var showPins by remember { mutableStateOf(settings.showPins) }
+    var showLabels by remember { mutableStateOf(settings.showLabels) }
+    var showCopper by remember { mutableStateOf(settings.showCopper) }
+    var showPours by remember { mutableStateOf(settings.showPours) }
 
     // Measure mode: taps place the ends of a dimension instead of selecting a
     // part. The points are keyed to the board instance like the selection, because
@@ -151,6 +160,27 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false },
                         ) {
+                            // View options that are set once and left alone. They
+                            // live here rather than in the control column because
+                            // every control-column button covers part of the board.
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.canvas_theme)) },
+                                trailingIcon = { Checkbox(checked = lightCanvas, onCheckedChange = null) },
+                                onClick = {
+                                    lightCanvas = !lightCanvas
+                                    settings.lightCanvas = lightCanvas
+                                    revision.intValue++
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.show_labels)) },
+                                trailingIcon = { Checkbox(checked = showLabels, onCheckedChange = null) },
+                                onClick = {
+                                    showLabels = !showLabels
+                                    settings.showLabels = showLabels
+                                    revision.intValue++
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.licences)) },
                                 onClick = {
@@ -284,19 +314,25 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                             contentDescription = stringResource(R.string.side_both),
                         )
                         ControlButton(
-                            onClick = { showPins = !showPins; revision.intValue++ },
+                            onClick = {
+                                showPins = !showPins; settings.showPins = showPins; revision.intValue++
+                            },
                             label = "P",
                             contentDescription = stringResource(R.string.show_pins),
                             active = showPins,
                         )
                         ControlButton(
-                            onClick = { showCopper = !showCopper; revision.intValue++ },
+                            onClick = {
+                                showCopper = !showCopper; settings.showCopper = showCopper; revision.intValue++
+                            },
                             label = "C",
                             contentDescription = stringResource(R.string.show_copper),
                             active = showCopper,
                         )
                         ControlButton(
-                            onClick = { showPours = !showPours; revision.intValue++ },
+                            onClick = {
+                                showPours = !showPours; settings.showPours = showPours; revision.intValue++
+                            },
                             label = "O",
                             contentDescription = stringResource(R.string.show_pours),
                             active = showPours,

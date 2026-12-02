@@ -42,6 +42,15 @@ data class BoardPalette(
      */
     val copperTop: Color,
     val copperBottom: Color,
+    /**
+     * Via rings, which are drawn with the pads rather than with the tracks: a via
+     * is a hole in the board, and at board level tens of thousands of them drawn
+     * at full opacity turn the picture into noise. They still follow the layer
+     * colour so top and bottom vias stay distinguishable, and they follow the
+     * copper switch because a via is copper.
+     */
+    val viaTop: Color,
+    val viaBottom: Color,
     /** Copper-pour and keepout outlines: real geometry, but background detail. */
     val pourTop: Color,
     val pourBottom: Color,
@@ -73,12 +82,67 @@ data class BoardPalette(
             netWeb = Color(0x59FFC107),
             copperTop = Color(0xFFD2603C),
             copperBottom = Color(0xFF3C7FD2),
+            viaTop = Color(0xFFD2603C),
+            viaBottom = Color(0xFF3C7FD2),
             pourTop = Color(0x40D2603C),
             pourBottom = Color(0x403C7FD2),
             measureLine = Color(0xFFFF4FA8),
             measureDelta = Color(0x80FF4FA8),
             measurePoint = Color(0xFFFF4FA8),
             measureText = Color(0xFFFFF1F7),
+        )
+
+        /**
+         * Light canvas: dark pads and dark designators on near-white, the way
+         * TraceBoard draws. The dark scheme above is a copper picture - every
+         * layer glows on black, which is why a dense board turns into an orange
+         * mass at fit zoom. This one is a parts picture: pads are the darkest
+         * thing on screen, labels are near-black, and copper is muted so it reads
+         * as background rather than subject. That is what makes C1206 legible at
+         * 100% on a 213 mm card.
+         *
+         * The app chrome stays dark either way; only the canvas changes, which is
+         * also what TraceBoard does.
+         */
+        val Light = BoardPalette(
+            background = Color(0xFFF2F3F5),
+            boardOutline = Color(0xFF2B3138),
+            boardArtwork = Color(0x2E2B3138),
+            partOutline = Color(0xFF6B7480),
+            /**
+             * Near-opaque, and drawn after the copper: a part body masks the traces
+             * under it. That masking is most of TraceBoard's clarity - the GPU core
+             * reads as one light square with a ball grid, not as a hundred thousand
+             * overlapping tracks - and it is why this fill cannot be the translucent
+             * wash the dark scheme uses.
+             */
+            partFill = Color(0xFFE7E9EC),
+            partText = Color(0xFF12171C),
+            pin = Color(0xFF23282E),
+            pinTestPad = Color(0xFF2F7D57),
+            pinText = Color(0xFF12171C),
+            selectedPart = Color(0xFF0A84C4),
+            selectedPin = Color(0xFFB26B00),
+            netHighlight = Color(0xFFD1221F),
+            netWeb = Color(0x59D1221F),
+            /**
+             * Copper at roughly half strength. At fit zoom a dense board has more
+             * than three hundred thousand segments in view, and at full opacity
+             * they overlap into a solid mass that hides the parts - which is the
+             * failure mode the light canvas exists to avoid. Half strength still
+             * shows where the routing goes, and the part bodies on top of it read
+             * as clear areas.
+             */
+            copperTop = Color(0x66C2603C),
+            copperBottom = Color(0x663C6FC2),
+            viaTop = Color(0x59C2603C),
+            viaBottom = Color(0x593C6FC2),
+            pourTop = Color(0x2EC2603C),
+            pourBottom = Color(0x2E3C6FC2),
+            measureLine = Color(0xFFB3126B),
+            measureDelta = Color(0x80B3126B),
+            measurePoint = Color(0xFFB3126B),
+            measureText = Color(0xFF2A0D1B),
         )
     }
 }
@@ -93,6 +157,14 @@ object BoardRenderer {
 
     private const val TAG = "CopperTrace"
     private const val MIN_PIN_PX = 1.2f
+
+    /**
+     * Smallest via ring, in screen pixels of radius, that is still drawn. A via is
+     * a drilled hole: at board level a real board has tens of thousands of them
+     * and a ring each is what turns the picture into speckle, so they only appear
+     * once they are big enough to be the thing the user is looking at.
+     */
+    private const val MIN_VIA_PX = 1.6f
 
     // Styling for drawPinMark.
     private const val MARK_SELECTED = 0
@@ -418,9 +490,15 @@ object BoardRenderer {
                 val target = when {
                     // A via is a hole with a ring of copper around it, not a pad you
                     // can solder to. Drawing it as a filled dot turns a routed board
-                    // into a field of noise; a ring reads as what it is.
-                    board.pinVia(p) -> if (board.pinSide(p) == BoardModel.SIDE_BOTTOM)
-                        viaBottomPath else viaTopPath
+                    // into a field of noise; a ring reads as what it is. And below
+                    // about a pixel and a half the ring is only noise, so at board
+                    // level most of them are not drawn at all - they appear as the
+                    // user zooms in, which is when they matter.
+                    board.pinVia(p) -> {
+                        if (r < MIN_VIA_PX) continue
+                        if (board.pinSide(p) == BoardModel.SIDE_BOTTOM)
+                            viaBottomPath else viaTopPath
+                    }
                     board.pinFromDummyComponent(p) -> testPadPath
                     else -> pinPath
                 }
@@ -432,15 +510,19 @@ object BoardRenderer {
             fillPaint.color = palette.pinTestPad.toArgb()
             native.drawPath(testPadPath, fillPaint)
             // Ring colour follows the via's layer, so a top via and the bottom via
-            // it connects to are visibly two different things.
-            copperPaint.strokeWidth = 2f
-            if (!viaTopPath.isEmpty) {
-                copperPaint.color = palette.copperTop.toArgb()
-                native.drawPath(viaTopPath, copperPaint)
-            }
-            if (!viaBottomPath.isEmpty) {
-                copperPaint.color = palette.copperBottom.toArgb()
-                native.drawPath(viaBottomPath, copperPaint)
+            // it connects to are visibly two different things. Vias follow the
+            // copper switch: they are copper, and on a dense board they are the
+            // single largest source of speckle over the part bodies.
+            if (showCopper) {
+                copperPaint.strokeWidth = 1.4f
+                if (!viaTopPath.isEmpty) {
+                    copperPaint.color = palette.viaTop.toArgb()
+                    native.drawPath(viaTopPath, copperPaint)
+                }
+                if (!viaBottomPath.isEmpty) {
+                    copperPaint.color = palette.viaBottom.toArgb()
+                    native.drawPath(viaBottomPath, copperPaint)
+                }
             }
 
             // Selected / highlighted pins. These used to be found by scanning every
