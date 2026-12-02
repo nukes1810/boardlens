@@ -5,6 +5,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
+import java.util.Locale
+import kotlin.math.hypot
 
 /**
  * Parses a real CAMCAD board and checks what the reader kept.
@@ -124,6 +126,157 @@ class GenCadParserTest {
         val width = board.compMaxX[mec] - board.compMinX[mec]
         assertTrue("MEC3 box is $width mil wide: pad outlines are being drawn as circles",
             width < 9500f)
+    }
+
+    /**
+     * The polygon block is `[4 box vertices][hull vertices]` and `compPolyOffset`
+     * is a FLOAT index into `compPoly`, which is what [BoardModel.polygonStart]
+     * assumes when it skips the box. The GenCAD reader used to write a vertex
+     * index instead, so every part drew its hull four vertices late: its own tail
+     * plus the next part's head. On the MS-V388 that turned 3815 footprints into
+     * board-spanning scribbles, and only 3 parts should ever be that big.
+     */
+    @Test
+    fun componentPolygonsStayInsideTheirOwnPart() {
+        assumeTrue("corpus file not present", corpus.isFile)
+        val b = GenCadParser.parse(corpus.readText(Charsets.ISO_8859_1)).board
+
+        val boardArea = (b.maxX - b.minX).toDouble() * (b.maxY - b.minY)
+        var giant = 0
+        for (c in 0 until b.componentCount) {
+            if (b.compDummy(c)) continue
+            val off = b.compPolyOffset[c]
+            assertTrue("component $c (${b.compName(c)}) has no room for its box", off + 8 <= b.compPoly.size)
+
+            // The box at the head of the block has to be the part's own bbox, or
+            // the offset is being counted in the wrong units.
+            assertEquals("component $c box minX", b.compMinX[c], b.compPoly[off], 0.5f)
+            assertEquals("component $c box minY", b.compMinY[c], b.compPoly[off + 1], 0.5f)
+            assertEquals("component $c box maxX", b.compMaxX[c], b.compPoly[off + 4], 0.5f)
+            assertEquals("component $c box maxY", b.compMaxY[c], b.compPoly[off + 5], 0.5f)
+
+            val start = b.polygonStart(c)
+            val n = b.polygonVertices(c)
+            assertTrue("component $c (${b.compName(c)}) reads past compPoly", start + n * 2 <= b.compPoly.size)
+            for (v in 0 until n) {
+                val x = b.compPoly[start + v * 2]
+                val y = b.compPoly[start + v * 2 + 1]
+                // A hull vertex from another part is the exact signature of the
+                // float/vertex mix-up, and it always lands outside this part.
+                assertTrue(
+                    "component ${b.compName(c)} hull vertex $v ($x,$y) outside its own " +
+                        "box ${b.compMinX[c]},${b.compMinY[c]} .. ${b.compMaxX[c]},${b.compMaxY[c]}",
+                    x >= b.compMinX[c] - 1f && x <= b.compMaxX[c] + 1f &&
+                        y >= b.compMinY[c] - 1f && y <= b.compMaxY[c] + 1f,
+                )
+            }
+            val area = polygonArea(b.compPoly, start, n)
+            if (area > 0.01 * boardArea) giant++
+        }
+        // MEC3 (the bracket), G1 (the 3328-ball GPU) and CN5001 (the finger
+        // connector) are the only parts on this board that cover over 1% of it.
+        assertTrue("$giant part outlines cover more than 1% of the board", giant <= 5)
+    }
+
+    /**
+     * `$BOARD` is not only the board edge. On the MS-V388 the section is 17,257
+     * segments and 83 of them are the card's outline; the rest is copper-pour and
+     * keepout artwork that CAMCAD writes into the same section, 40% of it landing
+     * exactly on a `$ROUTES` track. Stroking all of it at one weight is what made
+     * the board edge look scattered over the design, so the reader keeps the
+     * boundary at the head of the array and says where it stops.
+     */
+    @Test
+    fun boardEdgeIsSeparatedFromInteriorArtwork() {
+        assumeTrue("corpus file not present", corpus.isFile)
+        val b = GenCadParser.parse(corpus.readText(Charsets.ISO_8859_1)).board
+        val total = b.outlineSegments.size / 4
+        assertTrue("no outline segments at all", total > 0)
+        assertTrue("edge count ${b.outlineEdgeCount} outside 1 until $total",
+            b.outlineEdgeCount in 1 until total)
+        assertTrue("edge is ${b.outlineEdgeCount} of $total segments: not a boundary",
+            b.outlineEdgeCount * 20 < total)
+
+        // The boundary has to be a closed ring: long enough to go round the board,
+        // and reaching all four sides of the section it came from.
+        var length = 0.0
+        var minX = Int.MAX_VALUE; var minY = Int.MAX_VALUE
+        var maxX = Int.MIN_VALUE; var maxY = Int.MIN_VALUE
+        var edgeMinX = Int.MAX_VALUE; var edgeMinY = Int.MAX_VALUE
+        var edgeMaxX = Int.MIN_VALUE; var edgeMaxY = Int.MIN_VALUE
+        for (i in 0 until total) {
+            val o = i * 4
+            for (q in 0..1) {
+                val x = b.outlineSegments[o + q * 2]
+                val y = b.outlineSegments[o + q * 2 + 1]
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+                if (i < b.outlineEdgeCount) {
+                    if (x < edgeMinX) edgeMinX = x
+                    if (x > edgeMaxX) edgeMaxX = x
+                    if (y < edgeMinY) edgeMinY = y
+                    if (y > edgeMaxY) edgeMaxY = y
+                }
+            }
+            if (i < b.outlineEdgeCount) {
+                length += hypot(
+                    (b.outlineSegments[o + 2] - b.outlineSegments[o]).toFloat(),
+                    (b.outlineSegments[o + 3] - b.outlineSegments[o + 1]).toFloat(),
+                )
+            }
+        }
+        val perimeter = 2.0 * ((maxX - minX) + (maxY - minY))
+        assertTrue("edge length %.0f vs section perimeter %.0f".format(Locale.US, length, perimeter),
+            length >= 0.6 * perimeter)
+        val tolX = (maxX - minX) / 100; val tolY = (maxY - minY) / 100
+        assertTrue("edge $edgeMinX,$edgeMinY .. $edgeMaxX,$edgeMaxY does not cover $minX,$minY .. $maxX,$maxY",
+            edgeMinX <= minX + tolX && edgeMaxX >= maxX - tolX &&
+                edgeMinY <= minY + tolY && edgeMaxY >= maxY - tolY)
+        println("board edge: ${b.outlineEdgeCount} of $total segments, " +
+            "%.0f mm round".format(Locale.US, length * b.unitsPerMm))
+    }
+
+    /**
+     * A "component" whose pads are scattered over the board - a mounting bracket -
+     * has a convex hull that is a wedge across the whole design, not a footprint.
+     * MEC3's covers 101.6% of this board and buries it, so the reader flags those
+     * parts and the renderer draws their pads without the hull.
+     */
+    @Test
+    fun scatteredMechanicalPartsAreFlagged() {
+        assumeTrue("corpus file not present", corpus.isFile)
+        val b = GenCadParser.parse(corpus.readText(Charsets.ISO_8859_1)).board
+        val flagged = (0 until b.componentCount).filter { b.compScattered(it) }
+        assertEquals("parts flagged as mechanical groups", listOf("MEC3"), flagged.map { b.compName(it) })
+        for (c in flagged) {
+            assertTrue("${b.compName(c)} lost its pads", b.compPinCount[c] > 0)
+            assertTrue("${b.compName(c)} is not selectable as a part", !b.compDummy(c))
+        }
+        // Nothing that is left drawn may cover a quarter of the board either.
+        val boardArea = (b.maxX - b.minX).toDouble() * (b.maxY - b.minY)
+        for (c in 0 until b.componentCount) {
+            if (b.compDummy(c) || b.compScattered(c)) continue
+            val area = polygonArea(b.compPoly, b.polygonStart(c), b.polygonVertices(c))
+            assertTrue(
+                "${b.compName(c)} outline covers %.1f%% of the board".format(
+                    Locale.US, 100.0 * area / boardArea
+                ),
+                area <= 0.25 * boardArea,
+            )
+        }
+    }
+
+    /** Shoelace area of the polygon `poly[start until start + n*2]`, in square units. */
+    private fun polygonArea(poly: FloatArray, start: Int, n: Int): Double {
+        if (n < 3) return 0.0
+        var a = 0.0
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            a += poly[start + i * 2] * poly[start + j * 2 + 1] - poly[start + j * 2] * poly[start + i * 2 + 1]
+        }
+        return kotlin.math.abs(a) * 0.5
     }
 
     /**

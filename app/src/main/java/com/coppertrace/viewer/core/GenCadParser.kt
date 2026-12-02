@@ -7,6 +7,7 @@ import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -893,7 +894,13 @@ class GenCadParser private constructor(private val text: String) {
             // Outline block: the axis-aligned box, then the convex hull of the
             // real pad outlines. The renderer strokes the hull when there is one,
             // which is what makes a BGA or an irregular footprint read correctly.
-            compPolyOffset.add(poly.size / 2)
+            //
+            // The offset is a FLOAT index into [poly], not a vertex index: that is
+            // what BoardDecoder writes for a .brd and what BoardModel.polygonStart
+            // assumes when it skips the 8-float box. A vertex index here reads the
+            // hull four vertices late, which draws every part as a polygon made of
+            // its own hull's tail plus the next part's head.
+            compPolyOffset.add(poly.size)
             poly.add(cMinX.toFloat()); poly.add(cMinY.toFloat())
             poly.add(cMinX.toFloat()); poly.add(cMaxY.toFloat())
             poly.add(cMaxX.toFloat()); poly.add(cMaxY.toFloat())
@@ -926,7 +933,7 @@ class GenCadParser private constructor(private val text: String) {
             compName.add(pool.intern(DUMMY_NAME)); compMfg.add(0)
             compPinCount.add(0); compType.add(0)
             compFlags.add(FLAG_COMP_DUMMY or (side shl COMP_SIDE_SHIFT))
-            compPolyOffset.add(poly.size / 2); compHullCount.add(0)
+            compPolyOffset.add(poly.size); compHullCount.add(0)
             compCenterX.add(0f); compCenterY.add(0f); compExpanse.add(0f)
             compMinX.add(0f); compMinY.add(0f); compMaxX.add(0f); compMaxY.add(0f)
         }
@@ -978,6 +985,21 @@ class GenCadParser private constructor(private val text: String) {
             loX = 0; loY = 0; hiX = 0; hiY = 0
         }
 
+        // 5b. Board edge vs. interior artwork. `$BOARD` carries far more than the
+        // edge: on the MS-V388 it is 13,247 segments and only 33 of them are the
+        // card's outline. The rest is copper-pour and keepout artwork that CAMCAD
+        // writes into the same section, and 40% of it lands exactly on top of a
+        // `$ROUTES` track. Stroking all of it at one weight is what made the
+        // outline look scattered over the board.
+        //
+        // The boundary is picked out geometrically: the segments whose endpoints
+        // sit on the convex hull of the section's own points. Across the 45-board
+        // corpus that finds 17-45 segments covering 98-134% of the hull perimeter,
+        // and every board there is 95-100% convex, so the hull is a fair stand-in
+        // for a card edge.
+        val edgeCount = partitionBoardEdge(edge, loX, loY, hiX, hiY)
+
+
         // 6. Copper.
         val trackCount = tX1.size
         val trackFlags = IntArray(trackCount) { k ->
@@ -995,6 +1017,26 @@ class GenCadParser private constructor(private val text: String) {
             if (cy1[k] < loY) loY = cy1[k]
             if (cx2[k] > hiX) hiX = cx2[k]
             if (cy2[k] > hiY) hiY = cy2[k]
+        }
+
+        // 5c. Mechanical groups. A "component" whose pads are spread over the
+        // board - a mounting bracket, a heatsink fastener ring - has a convex hull
+        // that is a wedge across the whole design, not a footprint. On MS-V388 REV
+        // 5.0 MEC3's hull covers 101.6% of the board and buries it, while the
+        // largest genuine footprint in the 45-board corpus (the same bracket on
+        // other revisions) covers 17.3% and no board has more than one part over
+        // 25%, so that is the line between a body outline and a group of pads.
+        val compFlagsArr = compFlags.toArray()
+        val boardArea = (hiX - loX).toDouble() * (hiY - loY)
+        if (boardArea > 0.0) {
+            for (c in compFlagsArr.indices) {
+                val flags = compFlagsArr[c]
+                if (flags and FLAG_COMP_DUMMY != 0) continue
+                if (flags and FLAG_COMP_HAS_HULL == 0) continue
+                if (polygonArea(poly, compPolyOffset[c] + 8, compHullCount[c]) <= 0.25 * boardArea)
+                    continue
+                compFlagsArr[c] = flags or FLAG_COMP_SCATTERED
+            }
         }
 
         val copper = CopperModel(
@@ -1020,7 +1062,7 @@ class GenCadParser private constructor(private val text: String) {
             componentCount = compName.size,
             compName = compName.toArray(), compMfg = compMfg.toArray(),
             compPinCount = compPinCount.toArray(), compType = compType.toArray(),
-            compFlags = compFlags.toArray(),
+            compFlags = compFlagsArr,
             compCenterX = compCenterX.toArray(), compCenterY = compCenterY.toArray(),
             compExpanse = compExpanse.toArray(),
             compPoly = poly.toArray(),
@@ -1038,6 +1080,7 @@ class GenCadParser private constructor(private val text: String) {
             netPinCount = netPinCount, netFlags = netFlags,
             outlinePoints = IntArray(0),
             outlineSegments = edge,
+            outlineEdgeCount = edgeCount,
             strings = strings,
             copper = copper,
         )
@@ -1111,6 +1154,122 @@ class GenCadParser private constructor(private val text: String) {
         return ax * by - ay * bx
     }
 
+    /**
+     * Reorders [edge] so the segments that make up the board's outer boundary come
+     * first, and returns how many there are. Everything after that is the interior
+     * artwork that GenCAD writes into the same section, which the renderer draws
+     * at a much lighter weight than the edge.
+     *
+     * A segment belongs to the boundary when both its endpoints sit on the convex
+     * hull of the section's own points. That is a heuristic, so it is checked: if
+     * the segments it accepts do not add up to most of the hull's perimeter, the
+     * file does not have the shape this expects and the full count comes back,
+     * which draws everything as edge exactly as before.
+     */
+    private fun partitionBoardEdge(edge: IntArray, loX: Int, loY: Int, hiX: Int, hiY: Int): Int {
+        val total = edge.size / 4
+        if (total < 8) return total
+
+        val pts = LongArray(total * 2)
+        for (i in 0 until total) {
+            pts[i * 2] = packPoint(edge[i * 4], edge[i * 4 + 1])
+            pts[i * 2 + 1] = packPoint(edge[i * 4 + 2], edge[i * 4 + 3])
+        }
+        pts.sort()
+        var m = 0
+        for (p in pts) if (m == 0 || p != pts[m - 1]) pts[m++] = p
+        if (m < 3) return total
+
+        // Andrew's monotone chain, same as [hullOfPoints].
+        val hull = LongArray(2 * m)
+        var h = 0
+        for (i in 0 until m) {
+            while (h >= 2 && cross(hull[h - 2], hull[h - 1], pts[i]) <= 0L) h--
+            hull[h++] = pts[i]
+        }
+        val lower = h
+        for (i in m - 2 downTo 0) {
+            while (h > lower && cross(hull[h - 2], hull[h - 1], pts[i]) <= 0L) h--
+            hull[h++] = pts[i]
+        }
+        if (h > 1) h--
+        if (h < 3) return total
+
+        // Tolerance as a fraction of the board, not a fixed number of units: the
+        // corpus is all mil, but a file in another unit would need another value.
+        val tol = max(4.0, hypot((hiX - loX).toDouble(), (hiY - loY).toDouble()) * 0.0015)
+        var perimeter = 0.0
+        for (i in 0 until h) {
+            val a = hull[i]
+            val b = hull[(i + 1) % h]
+            perimeter += length(unpackX(a), unpackY(a), unpackX(b), unpackY(b))
+        }
+
+        val boundary = BooleanArray(total)
+        var boundaryLength = 0.0
+        for (i in 0 until total) {
+            val o = i * 4
+            if (!onHull(edge[o], edge[o + 1], hull, h, tol) ||
+                !onHull(edge[o + 2], edge[o + 3], hull, h, tol)
+            ) continue
+            boundary[i] = true
+            boundaryLength += length(edge[o], edge[o + 1], edge[o + 2], edge[o + 3])
+        }
+        if (boundaryLength < perimeter * 0.6) return total
+
+        var i = 0
+        var j = total - 1
+        while (i < j) {
+            while (i < j && boundary[i]) i++
+            while (j > i && !boundary[j]) j--
+            if (i < j) {
+                for (k in 0 until 4) {
+                    val t = edge[i * 4 + k]
+                    edge[i * 4 + k] = edge[j * 4 + k]
+                    edge[j * 4 + k] = t
+                }
+                i++
+                j--
+            }
+        }
+        return if (boundary[i]) i + 1 else i
+    }
+
+    /** True when (x, y) is within [tol] of one of the first [h] hull vertices' edges. */
+    private fun onHull(x: Int, y: Int, hull: LongArray, h: Int, tol: Double): Boolean {
+        for (i in 0 until h) {
+            val a = hull[i]
+            val b = hull[(i + 1) % h]
+            val ax = unpackX(a).toDouble()
+            val ay = unpackY(a).toDouble()
+            val dx = unpackX(b).toDouble() - ax
+            val dy = unpackY(b).toDouble() - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 <= 0.0) 0.0
+            else (((x - ax) * dx + (y - ay) * dy) / len2).coerceIn(0.0, 1.0)
+            if (hypot(x - (ax + t * dx), y - (ay + t * dy)) < tol) return true
+        }
+        return false
+    }
+
+    private fun length(x1: Int, y1: Int, x2: Int, y2: Int): Double =
+        hypot((x2 - x1).toDouble(), (y2 - y1).toDouble())
+
+    /**
+     * Shoelace area of the polygon stored at [start] in [poly], or 0.0 when it has
+     * too few vertices to enclose anything.
+     */
+    private fun polygonArea(poly: FloatList, start: Int, vertices: Int): Double {
+        if (vertices < 3) return 0.0
+        var a = 0.0
+        for (i in 0 until vertices) {
+            val j = (i + 1) % vertices
+            a += poly[start + i * 2] * poly[start + j * 2 + 1] -
+                poly[start + j * 2] * poly[start + i * 2 + 1]
+        }
+        return abs(a) * 0.5
+    }
+
     companion object {
         /**
          * Chord step for tessellating a copper arc, in radians. The board edge
@@ -1157,6 +1316,7 @@ class GenCadParser private constructor(private val text: String) {
         private const val FLAG_COMP_DUMMY = BoardModel.FLAG_COMP_DUMMY
         private const val FLAG_COMP_HAS_OUTLINE = BoardModel.FLAG_COMP_HAS_OUTLINE
         private const val FLAG_COMP_HAS_HULL = BoardModel.FLAG_COMP_HAS_HULL
+        private const val FLAG_COMP_SCATTERED = BoardModel.FLAG_COMP_SCATTERED
         private const val FLAG_PIN_DUMMY_COMP = BoardModel.FLAG_PIN_DUMMY_COMP
         private const val FLAG_PIN_VIA = BoardModel.FLAG_PIN_VIA
         private const val FLAG_NET_GROUND = BoardModel.FLAG_NET_GROUND

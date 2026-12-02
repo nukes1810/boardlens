@@ -65,7 +65,17 @@ class BoardModel(
     val netFlags: IntArray,
 
     val outlinePoints: IntArray,
+
+    /**
+     * Packed x1,y1,x2,y2 board-space segments from the file's board section.
+     * GenCAD puts more than the board edge in here: most of it is copper-pour and
+     * keepout artwork that happens to live in the same section, so the outer
+     * boundary is kept at the head of the array and [outlineEdgeCount] says where
+     * it stops. Formats that cannot tell the two apart leave the count at the
+     * segment total, which draws everything as edge, as before.
+     */
     val outlineSegments: IntArray,
+    val outlineEdgeCount: Int = outlineSegments.size / 4,
 
     val strings: Array<String>,
 
@@ -93,6 +103,9 @@ class BoardModel(
     fun compDummy(i: Int) = compFlags[i] and FLAG_COMP_DUMMY != 0
     fun compHasOutline(i: Int) = compFlags[i] and FLAG_COMP_HAS_OUTLINE != 0
     fun compHasHull(i: Int) = compFlags[i] and FLAG_COMP_HAS_HULL != 0
+
+    /** True for a mechanical group whose pads are scattered, not a footprint. */
+    fun compScattered(i: Int) = compFlags[i] and FLAG_COMP_SCATTERED != 0
     fun compSide(i: Int) = (compFlags[i] ushr COMP_SIDE_SHIFT) and 0x3
 
     /** Pin::type needs three bits (values 0..4), so the mask must not be 0x3. */
@@ -222,6 +235,14 @@ class BoardModel(
         const val FLAG_COMP_HAS_OUTLINE = 4
         const val FLAG_COMP_HAS_HULL = 8
         const val FLAG_COMP_HAS_BOX = 16
+
+        /**
+         * A "component" whose pads are scattered over the board rather than packed
+         * into one footprint: mounting brackets and similar mechanical groups. Its
+         * convex hull is a wedge across the whole board, so the renderer draws the
+         * pads and skips the hull. Bit 5: bits 6-7 hold the side.
+         */
+        const val FLAG_COMP_SCATTERED = 32
 
         const val FLAG_PIN_DUMMY_COMP = 8
         const val FLAG_PIN_VIA = 64

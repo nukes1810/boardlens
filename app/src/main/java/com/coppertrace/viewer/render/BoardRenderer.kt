@@ -19,6 +19,12 @@ import kotlin.math.sin
 data class BoardPalette(
     val background: Color,
     val boardOutline: Color,
+    /**
+     * The interior artwork that shares GenCAD's board section: copper-pour and
+     * keepout outlines. Real geometry, but it is 99% of the section and it is not
+     * the board edge, so it sits well behind it.
+     */
+    val boardArtwork: Color,
     val partOutline: Color,
     val partFill: Color,
     val partText: Color,
@@ -54,6 +60,7 @@ data class BoardPalette(
         val Dark = BoardPalette(
             background = Color(0xFF07090A),
             boardOutline = Color(0xFF31404A),
+            boardArtwork = Color(0x4D31404A),
             partOutline = Color(0xFF8FA3AE),
             partFill = Color(0x14A8BFCC),
             partText = Color(0xFFBFD4E0),
@@ -227,13 +234,33 @@ object BoardRenderer {
         // almost all of them are on screen, so they go into a single path: one
         // drawPath costs a fraction of thousands of drawLine calls. When zoomed in
         // the grid keeps that scan proportional to the visible edge.
+        //
+        // The edge and the interior artwork are stroked apart, in two weights: the
+        // parser keeps the boundary at the head of the array, so the split is a
+        // range, not a filter. The artwork follows the pour toggle because it is
+        // the same detail - CAMCAD writes pour and keepout outlines into the board
+        // section, and 40% of them sit exactly on top of a routed track.
+        val edgeCount = board.outlineEdgeCount
+        val segmentCount = board.outlineSegments.size / 4
         path.reset()
         val segsDrawn = appendSegmentPairs(
-            path, board.outlineSegments, board.outlineGrid, vp, visMinX, visMinY, visMaxX, visMaxY
+            path, board.outlineSegments, board.outlineGrid, vp,
+            visMinX, visMinY, visMaxX, visMaxY, 0, edgeCount
         ) + appendPoints(path, board.outlinePoints, vp, visMinX, visMinY, visMaxX, visMaxY)
         strokePaint.color = palette.boardOutline.toArgb()
         strokePaint.strokeWidth = 1.5f
         native.drawPath(path, strokePaint)
+
+        if (edgeCount < segmentCount && showPours) {
+            path.reset()
+            appendSegmentPairs(
+                path, board.outlineSegments, board.outlineGrid, vp,
+                visMinX, visMinY, visMaxX, visMaxY, edgeCount, segmentCount
+            )
+            strokePaint.color = palette.boardArtwork.toArgb()
+            strokePaint.strokeWidth = 1f
+            native.drawPath(path, strokePaint)
+        }
 
         // --- routed copper -------------------------------------------------
         // Under the parts: on a real board the copper is what sits between the
@@ -275,8 +302,8 @@ object BoardRenderer {
 
             if (c == selectedComponent) {
                 selectedBase = base
-                selectedVertices = vertexCount
-            } else {
+                selectedVertices = if (board.compScattered(c)) 0 else vertexCount
+            } else if (!board.compScattered(c)) {
                 // The fill is the expensive half: thousands of closed polygons have
                 // to be scanned, so it is the first thing dropped while dragging.
                 if (!compact)
@@ -823,6 +850,10 @@ object BoardRenderer {
      * ones. The grid narrows the candidates; the per-segment test is still needed
      * because a cell that overlaps the window does not mean every segment in it
      * does, and a long segment is stored in every cell it crosses.
+     *
+     * [from] and [until] restrict the range of segment indices that are drawn, so
+     * one array can hold the board edge and the interior artwork and be stroked in
+     * two weights.
      */
     private fun appendSegmentPairs(
         path: android.graphics.Path,
@@ -833,12 +864,16 @@ object BoardRenderer {
         visMinY: Float,
         visMaxX: Float,
         visMaxY: Float,
+        from: Int = 0,
+        until: Int = Int.MAX_VALUE,
     ): Int {
         val hits = grid.query(visMinX, visMinY, visMaxX, visMaxY)
         val hitCount = grid.queryCount
         var drawn = 0
         for (hit in 0 until hitCount) {
-            val i = hits[hit] * 4
+            val s = hits[hit]
+            if (s < from || s >= until) continue
+            val i = s * 4
             if (i + 3 >= seg.size) continue
             val bx1 = seg[i].toFloat()
             val by1 = seg[i + 1].toFloat()

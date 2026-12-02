@@ -18,7 +18,7 @@
     <string name="side_bottom">Bottom</string>
     <string name="show_pins">Show pins</string>
     <string name="show_copper">Show routed copper</string>
-    <string name="show_pours">Show copper pours</string>
+    <string name="show_pours">Show pours and keepouts</string>
     <string name="parts_list">Parts</string>
     <string name="search_hint">Search</string>
     <string name="tab_parts">Parts</string>

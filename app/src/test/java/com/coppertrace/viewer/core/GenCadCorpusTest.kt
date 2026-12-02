@@ -3,6 +3,7 @@ package com.coppertrace.viewer.core
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
+import kotlin.math.max
 
 /**
  * Runs the GenCAD reader over every board in a local corpus.
@@ -32,8 +33,8 @@ class GenCadCorpusTest {
         assumeTrue("no .cad files in $dir", files.isNotEmpty())
 
         println(String.format(
-            "%-52s %7s %7s %6s %9s %8s %7s %11s",
-            "board", "comps", "pins", "nets", "tracks", "edge", "ms", "size mm"))
+            "%-52s %7s %7s %6s %9s %12s %7s %11s",
+            "board", "comps", "pins", "nets", "tracks", "edge/outline", "ms", "size mm"))
         var failures = 0
         var withCopper = 0
         for (f in files) {
@@ -46,9 +47,10 @@ class GenCadCorpusTest {
             val w = (board.maxX - board.minX) * board.unitsPerMm
             val h = (board.maxY - board.minY) * board.unitsPerMm
             println(String.format(
-                "%-52s %7d %7d %6d %9d %8d %7d %5.1fx%-5.1f",
+                "%-52s %7d %7d %6d %9d %12s %7d %5.1fx%-5.1f",
                 f.name, board.componentCount, board.pinCount, board.netCount,
-                copper?.trackCount ?: 0, board.outlineSegments.size / 4, ms, w, h))
+                copper?.trackCount ?: 0,
+                "${board.outlineEdgeCount}/${board.outlineSegments.size / 4}", ms, w, h))
 
             // Every check is collected rather than asserted one at a time: a corpus
             // run is a survey, and stopping at the first board hides the other
@@ -69,6 +71,16 @@ class GenCadCorpusTest {
             if (parsed.unresolvedTrackWidths != 0L) {
                 problems += "${parsed.unresolvedTrackWidths} unresolved TRACK widths"
             }
+            // The board edge has to be a small part of the section and still reach
+            // every side of it. An edge that is the whole section is the old
+            // behaviour, which stroked keepout artwork over the board; an edge that
+            // misses a side is a misclassification, and the board would be drawn
+            // with one side missing.
+            checkBoardEdge(board)?.let { problems += it }
+            // Every part's outline has to stay inside that part. This is the
+            // contract the polygon offset broke once, and it is cheap enough to
+            // check on every board rather than only on the sample file.
+            checkOutlinesStayInsideTheirParts(board)?.let { problems += it }
             if (problems.isNotEmpty()) {
                 failures++
                 println("  !! ${f.name}: ${problems.joinToString(", ")}")
@@ -85,5 +97,75 @@ class GenCadCorpusTest {
             "only $withCopper of ${files.size} boards kept copper",
             withCopper * 2 >= files.size,
         )
+    }
+
+    /**
+     * Null when the parser found a real board boundary: a small subset of the
+     * section that still reaches all four sides of it. Otherwise a short
+     * description of what went wrong.
+     */
+    private fun checkBoardEdge(b: BoardModel): String? {
+        val seg = b.outlineSegments
+        val total = seg.size / 4
+        if (total == 0) return null
+        val n = b.outlineEdgeCount
+        if (n <= 0) return "no board edge found in $total segments"
+        if (total > 64 && n >= total) return "edge is all $total segments"
+
+        var allMinX = Int.MAX_VALUE; var allMinY = Int.MAX_VALUE
+        var allMaxX = Int.MIN_VALUE; var allMaxY = Int.MIN_VALUE
+        var edgeMinX = Int.MAX_VALUE; var edgeMinY = Int.MAX_VALUE
+        var edgeMaxX = Int.MIN_VALUE; var edgeMaxY = Int.MIN_VALUE
+        for (i in 0 until total) {
+            val o = i * 4
+            for (q in 0..1) {
+                val x = seg[o + q * 2]
+                val y = seg[o + q * 2 + 1]
+                if (x < allMinX) allMinX = x
+                if (x > allMaxX) allMaxX = x
+                if (y < allMinY) allMinY = y
+                if (y > allMaxY) allMaxY = y
+                if (i < n) {
+                    if (x < edgeMinX) edgeMinX = x
+                    if (x > edgeMaxX) edgeMaxX = x
+                    if (y < edgeMinY) edgeMinY = y
+                    if (y > edgeMaxY) edgeMaxY = y
+                }
+            }
+        }
+        // 1% of the board: the boundary is made of real segments, so it can stop a
+        // little short of a chamfered corner without the classification being wrong.
+        val tolX = max(2, (allMaxX - allMinX) / 100)
+        val tolY = max(2, (allMaxY - allMinY) / 100)
+        if (edgeMinX > allMinX + tolX || edgeMaxX < allMaxX - tolX ||
+            edgeMinY > allMinY + tolY || edgeMaxY < allMaxY - tolY
+        ) {
+            return "edge ${edgeMinX},${edgeMinY}..${edgeMaxX},${edgeMaxY} does not cover " +
+                "section ${allMinX},${allMinY}..${allMaxX},${allMaxY}"
+        }
+        return null
+    }
+
+    /** Null when every part's outline stays inside that part's own box. */
+    private fun checkOutlinesStayInsideTheirParts(b: BoardModel): String? {
+        for (c in 0 until b.componentCount) {
+            if (b.compDummy(c)) continue
+            val start = b.polygonStart(c)
+            val vertices = b.polygonVertices(c)
+            if (vertices < 3) continue
+            if (start + vertices * 2 > b.compPoly.size) {
+                return "${b.compName(c)} outline reads past compPoly"
+            }
+            for (v in 0 until vertices) {
+                val x = b.compPoly[start + v * 2]
+                val y = b.compPoly[start + v * 2 + 1]
+                if (x < b.compMinX[c] - 1f || x > b.compMaxX[c] + 1f ||
+                    y < b.compMinY[c] - 1f || y > b.compMaxY[c] + 1f
+                ) {
+                    return "${b.compName(c)} outline vertex ($x,$y) outside its own box"
+                }
+            }
+        }
+        return null
     }
 }
