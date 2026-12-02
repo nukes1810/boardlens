@@ -307,8 +307,8 @@ class RenderProbeTest {
                         g.font = Font("SansSerif", Font.PLAIN, size.toInt())
                         g.color = partText
                         val tw = g.fontMetrics.stringWidth(label)
-                        val lx = vp.sx(b.compCenterX[c]) - tw / 2f
-                        val ly = vp.sy(b.compCenterY[c]) + size / 3f
+                        val lx = vp.sx(b.compLabelX(c)) - tw / 2f
+                        val ly = vp.sy(b.compLabelY(c)) + size / 3f
                         noteOffBoard(
                             vp,
                             vp.originX + lx / vp.scale,

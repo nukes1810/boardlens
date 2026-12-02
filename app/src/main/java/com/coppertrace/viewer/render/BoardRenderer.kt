@@ -422,8 +422,8 @@ object BoardRenderer {
                         spill = true
                     }
                     if (fits) {
-                        val cx = vp.boardToScreenX(board.compCenterX[c], board.compCenterY[c])
-                        val cy = vp.boardToScreenY(board.compCenterX[c], board.compCenterY[c])
+                        val cx = vp.boardToScreenX(board.compLabelX(c), board.compLabelY(c))
+                        val cy = vp.boardToScreenY(board.compLabelX(c), board.compLabelY(c))
                         queueLabel(
                             label, cx - tw / 2f, cy + labelSize / 3f, labelSize,
                             (if (c == selectedComponent) palette.selectedPart else palette.partText).toArgb(),
@@ -458,8 +458,14 @@ object BoardRenderer {
                     val labelSize = min(MAX_LABEL_PX, max(SELECTED_LABEL_PX, labelSizeFor(label, wpx, hpx)))
                     textPaint.textSize = labelSize
                     val tw = textPaint.measureText(label)
-                    val cx = vp.boardToScreenX(board.compCenterX[selectedComponent], board.compCenterY[selectedComponent])
-                    val cy = vp.boardToScreenY(board.compCenterX[selectedComponent], board.compCenterY[selectedComponent])
+                    val cx = vp.boardToScreenX(
+                        board.compLabelX(selectedComponent),
+                        board.compLabelY(selectedComponent),
+                    )
+                    val cy = vp.boardToScreenY(
+                        board.compLabelX(selectedComponent),
+                        board.compLabelY(selectedComponent),
+                    )
                     val tx = cx - tw / 2f
                     val ty = cy + labelSize / 3f
                     queueLabel(label, tx, ty, labelSize, palette.selectedPart.toArgb(), true)

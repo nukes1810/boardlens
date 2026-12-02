@@ -120,6 +120,79 @@ class BoardModelTest {
         assertEquals(0, boxOnly.polygonVertices(1))
     }
 
+    /**
+     * GenCAD gives a footprint a placement origin and offsets its pins from it, and
+     * the origin is where the designator goes. That is only sensible while the
+     * origin is inside the part, and three kinds of part break it: a card-edge
+     * connector placed on the card edge rather than on its pads (CN5001, 6.7 mm
+     * outside itself), a scattered mechanical group placed wherever the exporter
+     * felt like (MEC3, at 0,0 with pads over the whole card), and a silkscreen
+     * object with no pads at all (LOGO6). The name has to end up on the part.
+     */
+    @Test
+    fun labelAnchorAlwaysEndsUpOnThePart() {
+        val scattered = BoardModel.FLAG_COMP_SCATTERED
+        val model = boardWith(
+            comp = intArrayOf(0, 0, 0, 1, 1, 3),
+            net = IntArray(6),
+            components = 4,
+            compFlags = intArrayOf(scattered, 0, 0, scattered),
+            compCenterX = floatArrayOf(0f, 50f, 10f, -400f),
+            compCenterY = floatArrayOf(0f, 60f, -900f, 700f),
+            compMinX = floatArrayOf(-1392f, 40f, 263f, -100f),
+            compMinY = floatArrayOf(243f, 50f, -182f, 100f),
+            compMaxX = floatArrayOf(6929f, 60f, 3608f, 100f),
+            compMaxY = floatArrayOf(5630f, 70f, 0f, 300f),
+            // pinX/pinY are the pin index by default, so the pads of part 0 are at
+            // (0,0), (1,1) and (2,2) and the biggest of them is the one at (1,1).
+            pinDiameter = floatArrayOf(10f, 900f, 20f, 5f, 5f, 3f),
+        )
+
+        // Part 0: scattered, placed at the board origin, pads all over the card.
+        // Anchored on the biggest pad, which is its main physical feature.
+        assertEquals(1f, model.compLabelX(0), 0f)
+        assertEquals(1f, model.compLabelY(0), 0f)
+
+        // Part 1: an ordinary footprint placed inside itself, so it does not move.
+        assertEquals(50f, model.compLabelX(1), 0f)
+        assertEquals(60f, model.compLabelY(1), 0f)
+
+        // Part 2: a card-edge connector whose origin is 900 units below its pads.
+        // Its middle, not a single finger.
+        assertEquals((263f + 3608f) / 2f, model.compLabelX(2), 0f)
+        assertEquals(-91f, model.compLabelY(2), 0f)
+
+        // Part 3: scattered and with a pad, but the origin is outside the box, so
+        // the biggest pad wins even though the part is not spread wide.
+        assertEquals(5f, model.compLabelX(3), 0f)
+        assertEquals(5f, model.compLabelY(3), 0f)
+
+        // Out of range asks do not throw; the UI asks for stale indices.
+        assertEquals(0f, model.compLabelX(-1), 0f)
+        assertEquals(0f, model.compLabelY(999), 0f)
+    }
+
+    /** A part with no pads at all falls back to the middle of its own box. */
+    @Test
+    fun padlessPartIsLabelledAtTheMiddleOfItsBox() {
+        val model = boardWith(
+            comp = intArrayOf(0, 0),
+            net = intArrayOf(0, 0),
+            components = 2,
+            compFlags = intArrayOf(0, BoardModel.FLAG_COMP_SCATTERED),
+            compCenterX = floatArrayOf(-4000f, -4000f),
+            compCenterY = floatArrayOf(-4000f, -4000f),
+            compMinX = floatArrayOf(-100f, -100f),
+            compMinY = floatArrayOf(100f, 100f),
+            compMaxX = floatArrayOf(100f, 100f),
+            compMaxY = floatArrayOf(300f, 300f),
+        )
+        for (c in 0 until model.componentCount) {
+            assertEquals(0f, model.compLabelX(c), 0f)
+            assertEquals(200f, model.compLabelY(c), 0f)
+        }
+    }
+
     /** Everything the grid reports for a window, as a set. */
     private fun gridHits(grid: SpatialGrid, minX: Float, minY: Float, maxX: Float, maxY: Float): Set<Int> {
         val hits = grid.query(minX, minY, maxX, maxY)
@@ -138,6 +211,13 @@ class BoardModelTest {
         compPolyOffset: IntArray = IntArray(components),
         compHullCount: IntArray = IntArray(components),
         compFlags: IntArray = IntArray(components),
+        compCenterX: FloatArray = FloatArray(components),
+        compCenterY: FloatArray = FloatArray(components),
+        compMinX: FloatArray = FloatArray(components),
+        compMinY: FloatArray = FloatArray(components),
+        compMaxX: FloatArray = FloatArray(components),
+        compMaxY: FloatArray = FloatArray(components),
+        pinDiameter: FloatArray = FloatArray(comp.size) { 1f },
     ): BoardModel {
         val pins = comp.size
         return BoardModel(
@@ -150,16 +230,16 @@ class BoardModelTest {
             compPinCount = IntArray(components),
             compType = IntArray(components),
             compFlags = compFlags,
-            compCenterX = FloatArray(components),
-            compCenterY = FloatArray(components),
+            compCenterX = compCenterX,
+            compCenterY = compCenterY,
             compExpanse = FloatArray(components),
             compPoly = compPoly,
             compPolyOffset = compPolyOffset,
             compHullCount = compHullCount,
-            compMinX = FloatArray(components),
-            compMinY = FloatArray(components),
-            compMaxX = FloatArray(components),
-            compMaxY = FloatArray(components),
+            compMinX = compMinX,
+            compMinY = compMinY,
+            compMaxX = compMaxX,
+            compMaxY = compMaxY,
             pinCount = pins,
             pinComp = comp,
             pinNet = net,
@@ -168,7 +248,7 @@ class BoardModelTest {
             pinFlags = IntArray(pins),
             pinX = FloatArray(pins) { it.toFloat() },
             pinY = FloatArray(pins) { it.toFloat() },
-            pinDiameter = FloatArray(pins) { 1f },
+            pinDiameter = pinDiameter,
             netCount = nets,
             netName = IntArray(nets),
             netNumber = IntArray(nets),

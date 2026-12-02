@@ -89,6 +89,10 @@ class GenCadCorpusTest {
             // mechanical groups to the board edge, and that is only safe while
             // nothing real hangs outside it.
             checkRealPadsStayOnTheBoard(board)?.let { problems += it }
+            // A part's name is drawn at its label anchor, and that anchor has to be
+            // on the part. Scattered mechanical groups are the case that breaks the
+            // usual assumption, and they are anchored on their biggest pad.
+            checkLabelsLandOnTheirParts(board)?.let { problems += it }
             if (problems.isNotEmpty()) {
                 failures++
                 println("  !! ${f.name}: ${problems.joinToString(", ")}")
@@ -240,6 +244,42 @@ class GenCadCorpusTest {
         if (worst > 2.0 / b.unitsPerMm) {
             val c = b.pinComp[worstPin]
             return "${if (c >= 0) b.compName(c) else "pin $worstPin"} is %.1f mm off the board edge".format(
+                java.util.Locale.US, worst * b.unitsPerMm
+            )
+        }
+        return null
+    }
+
+    /**
+     * Null when every part's label anchor falls inside that part's own outline.
+     *
+     * GenCAD stores a footprint's origin and offsets its pins from it, and for a
+     * real footprint the origin is inside the outline, so the designator lands on
+     * the part it names. A mechanical group is the exception: it is a bag of pads
+     * with an origin chosen by whatever exported the file, and MS-V388 REV 5.0's
+     * MEC3 is placed at 0,0 while its pads run the length of the card. Anchoring
+     * those on the biggest pad is what keeps the name on the bracket instead of
+     * floating over the middle of the board.
+     */
+    private fun checkLabelsLandOnTheirParts(b: BoardModel): String? {
+        var worst = 0f
+        var worstComp = -1
+        for (c in 0 until b.componentCount) {
+            val lx = b.compLabelX(c)
+            val ly = b.compLabelY(c)
+            val over = maxOf(
+                b.compMinX[c] - lx,
+                lx - b.compMaxX[c],
+                b.compMinY[c] - ly,
+                ly - b.compMaxY[c],
+            )
+            if (over > worst) {
+                worst = over
+                worstComp = c
+            }
+        }
+        if (worstComp >= 0 && worst > 0.5f / b.unitsPerMm) {
+            return "'${b.compName(worstComp)}' label anchor is %.1f mm outside its own outline".format(
                 java.util.Locale.US, worst * b.unitsPerMm
             )
         }

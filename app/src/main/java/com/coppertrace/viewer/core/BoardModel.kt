@@ -236,6 +236,61 @@ class BoardModel(
         return netPinStart[n] until netPinStart[n + 1]
     }
 
+    /**
+     * Pad whose position stands in for a scattered part's placement point, or -1
+     * when the part is not scattered and its placement point can be used as is.
+     */
+    private val scatteredLabelPad: IntArray by lazy {
+        IntArray(componentCount) { c ->
+            if (!compScattered(c)) {
+                -1
+            } else {
+                var best = -1
+                for (p in compPinRange(c)) {
+                    if (best < 0 || pinDiameter[p] > pinDiameter[best]) best = p
+                }
+                best
+            }
+        }
+    }
+
+    /**
+     * Where the part's designator is drawn.
+     *
+     * GenCAD places a footprint with an origin and offsets its pins from it, and
+     * for a real footprint that origin is inside the outline, so it is the natural
+     * label anchor. Three things break the assumption, and the corpus survey in
+     * [GenCadCorpusTest] checks all of them:
+     *
+     *  - A card-edge connector is placed on the card edge rather than on its
+     *    pads, so CN5001's origin sits 6.7 mm outside the connector and its name
+     *    was drawn off the end of the fingers. Those go to the middle of the part.
+     *  - A scattered mechanical group is a bag of pads with an origin chosen by
+     *    whatever exported the file: MEC3 on MS-V388 REV 5.0 is placed at 0,0 and
+     *    has its 23 pads spread over the whole card, so its placement point is in
+     *    the middle of nowhere. Its middle is nowhere useful either, so those go
+     *    to the biggest pad, which is the part's main physical feature.
+     *  - A silkscreen object such as LOGO6 has no pads at all, so it falls back to
+     *    the middle of its own box.
+     */
+    fun compLabelX(c: Int): Float {
+        if (c < 0 || c >= componentCount) return 0f
+        if (compCenterX[c] in compMinX[c]..compMaxX[c] &&
+            compCenterY[c] in compMinY[c]..compMaxY[c]
+        ) return compCenterX[c]
+        val p = scatteredLabelPad[c]
+        return if (p >= 0) pinX[p] else (compMinX[c] + compMaxX[c]) / 2f
+    }
+
+    fun compLabelY(c: Int): Float {
+        if (c < 0 || c >= componentCount) return 0f
+        if (compCenterX[c] in compMinX[c]..compMaxX[c] &&
+            compCenterY[c] in compMinY[c]..compMaxY[c]
+        ) return compCenterY[c]
+        val p = scatteredLabelPad[c]
+        return if (p >= 0) pinY[p] else (compMinY[c] + compMaxY[c]) / 2f
+    }
+
     private fun groupStarts(keys: IntArray, groups: Int): IntArray {
         val starts = IntArray(groups + 1)
         for (k in keys) if (k in 0 until groups) starts[k + 1]++
