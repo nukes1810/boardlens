@@ -15,10 +15,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.coppertrace.viewer.core.BoardModel
+import com.coppertrace.viewer.core.MeasurePoint
 
 /**
  * The board surface: drag to pan, pinch to zoom, tap to select a part or pin,
  * double-tap to fit the board to the screen.
+ *
+ * When a measurement is in progress [measureFrom]/[measureTo] carry its ends and
+ * the overlay is drawn on top of the board. The ends are board-space points, so
+ * they stay glued to the pads through a pan, a pinch and a rotate.
  *
  * [revision] must be bumped after any viewport change so the Canvas redraws —
  * the viewport itself is a plain object, not observable state.
@@ -36,6 +41,9 @@ fun BoardCanvas(
     showLabels: Boolean,
     showCopper: Boolean = true,
     showPours: Boolean = true,
+    measureFrom: MeasurePoint? = null,
+    measureTo: MeasurePoint? = null,
+    measureReadout: String? = null,
     onTap: (screenX: Float, screenY: Float) -> Unit,
     onDoubleTap: () -> Unit,
     modifier: Modifier = Modifier,
@@ -169,6 +177,20 @@ fun BoardCanvas(
             showPours = showPours && !interacting.value,
             compact = interacting.value,
         )
+
+        // The measurement sits on top of the board: it is drawn in screen space
+        // from the same viewport, so it stays glued to the pads through a pan,
+        // a pinch and a rotate without the renderer having to know about it.
+        if (measureFrom != null) {
+            MeasureOverlay.draw(
+                scope = this,
+                vp = viewport,
+                palette = palette,
+                from = measureFrom,
+                to = measureTo,
+                readout = measureReadout,
+            )
+        }
     }
 }
 

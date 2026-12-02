@@ -42,12 +42,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.coppertrace.viewer.R
 import com.coppertrace.viewer.core.BoardModel
+import com.coppertrace.viewer.core.MeasurePoint
+import com.coppertrace.viewer.core.Measurement
 import com.coppertrace.viewer.render.BoardCanvas
 import com.coppertrace.viewer.render.BoardPalette
 import com.coppertrace.viewer.render.BoardRenderer
 import com.coppertrace.viewer.render.Viewport
 import com.coppertrace.viewer.viewmodel.BoardViewModel
 import com.coppertrace.viewer.viewmodel.LoadState
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -74,7 +77,24 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
     var showCopper by remember { mutableStateOf(true) }
     var showPours by remember { mutableStateOf(true) }
 
+    // Measure mode: taps place the ends of a dimension instead of selecting a
+    // part. The points are keyed to the board instance like the selection, because
+    // a MeasurePoint holds a pin index into this board's tables.
+    var measureMode by remember { mutableStateOf(false) }
+    var measureFrom by remember(board) { mutableStateOf<MeasurePoint?>(null) }
+    var measureTo by remember(board) { mutableStateOf<MeasurePoint?>(null) }
+
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // The distance printed on the board next to the dimension line. It is
+    // board-space, so it does not change while panning or zooming, and it is
+    // remembered so the draw loop does not allocate a string per frame.
+    val measureReadout = remember(measureFrom, measureTo, board) {
+        val a = measureFrom
+        val b = measureTo
+        if (a == null || b == null || board == null) null
+        else String.format(Locale.US, "%.3f mm", Measurement(a, b, board).centreMm)
+    }
 
     // Fit once the canvas has measured itself.
     LaunchedEffect(viewModel.boardGeneration, board) {
@@ -155,15 +175,33 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                         showLabels = showLabels,
                         showCopper = showCopper,
                         showPours = showPours,
+                        measureFrom = measureFrom,
+                        measureTo = measureTo,
+                        measureReadout = measureReadout,
                         onTap = { x, y ->
-                            if (board != null) {
-                                val hit = BoardRenderer.hitTest(board, viewport, x, y)
-                                if (hit != null) {
-                                    selection.component = hit.component
-                                    selection.pin = hit.pin
+                            val b = board
+                            if (b != null) {
+                                if (measureMode) {
+                                    val point = BoardRenderer.snapForMeasure(b, viewport, x, y)
+                                    when {
+                                        measureFrom == null -> measureFrom = point
+                                        measureTo == null -> measureTo = point
+                                        // A third tap starts a new measurement rather than
+                                        // adding a third point: a distance has two ends.
+                                        else -> {
+                                            measureFrom = point
+                                            measureTo = null
+                                        }
+                                    }
                                 } else {
-                                    selection.component = -1
-                                    selection.pin = -1
+                                    val hit = BoardRenderer.hitTest(b, viewport, x, y)
+                                    if (hit != null) {
+                                        selection.component = hit.component
+                                        selection.pin = hit.pin
+                                    } else {
+                                        selection.component = -1
+                                        selection.pin = -1
+                                    }
                                 }
                             }
                         },
@@ -188,6 +226,12 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                             onClick = { board?.let { fit(viewport, it, revision) } },
                             label = stringResource(R.string.fit),
                             contentDescription = stringResource(R.string.fit),
+                        )
+                        ControlButton(
+                            onClick = { measureMode = !measureMode },
+                            label = "↔",
+                            contentDescription = stringResource(R.string.measure),
+                            active = measureMode,
                         )
                         ControlButton(
                             onClick = {
@@ -260,22 +304,49 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                     // Bounds-checked as well as keyed: the index can only ever come
                     // from hitTest or the parts list, but a corrupt board can put a
                     // bad owner on a pin, and one bad index kills the process here.
-                    if (board != null && selection.component in 0 until board.componentCount) {
-                        InspectorCard(
-                            board = board,
-                            component = selection.component,
-                            selectedPin = selection.pin,
-                            highlightNet = selection.net,
+                    // Both readouts share one column so a measurement and a selected
+                    // part can be on screen at the same time.
+                    if (board != null && (measureFrom != null ||
+                            selection.component in 0 until board.componentCount)
+                    ) {
+                        Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(10.dp),
-                            onClose = {
-                                selection.component = -1
-                                selection.pin = -1
-                            },
-                            onSelectPin = { selection.pin = it },
-                            onHighlightNet = { selection.net = it },
-                        )
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            measureFrom?.let { from ->
+                                MeasureCard(
+                                    board = board,
+                                    from = from,
+                                    to = measureTo,
+                                    onClear = {
+                                        measureFrom = null
+                                        measureTo = null
+                                    },
+                                    onClose = {
+                                        measureFrom = null
+                                        measureTo = null
+                                        measureMode = false
+                                    },
+                                )
+                            }
+
+                            if (selection.component in 0 until board.componentCount) {
+                                InspectorCard(
+                                    board = board,
+                                    component = selection.component,
+                                    selectedPin = selection.pin,
+                                    highlightNet = selection.net,
+                                    onClose = {
+                                        selection.component = -1
+                                        selection.pin = -1
+                                    },
+                                    onSelectPin = { selection.pin = it },
+                                    onHighlightNet = { selection.net = it },
+                                )
+                            }
+                        }
                     }
 
                     if (viewModel.state is LoadState.Loading) {

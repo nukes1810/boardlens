@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import com.coppertrace.viewer.core.BoardModel
 import com.coppertrace.viewer.core.CopperModel
+import com.coppertrace.viewer.core.MeasurePoint
 import com.coppertrace.viewer.core.SpatialGrid
 import kotlin.math.cos
 import kotlin.math.max
@@ -37,6 +38,15 @@ data class BoardPalette(
     /** Copper-pour and keepout outlines: real geometry, but background detail. */
     val pourTop: Color,
     val pourBottom: Color,
+    /**
+     * Measurement overlay. Pink because it has to stay legible on top of copper
+     * (orange/blue), pads (tan), the selected part (light blue) and a highlighted
+     * net (amber) - every colour already in use is a colour on the board.
+     */
+    val measureLine: Color,
+    val measureDelta: Color,
+    val measurePoint: Color,
+    val measureText: Color,
 ) {
     companion object {
         /** Close to OpenBoardView's default "green" scheme, tuned for OLED phones. */
@@ -57,6 +67,10 @@ data class BoardPalette(
             copperBottom = Color(0xFF3C7FD2),
             pourTop = Color(0x40D2603C),
             pourBottom = Color(0x403C7FD2),
+            measureLine = Color(0xFFFF4FA8),
+            measureDelta = Color(0x80FF4FA8),
+            measurePoint = Color(0xFFFF4FA8),
+            measureText = Color(0xFFFFF1F7),
         )
     }
 }
@@ -924,6 +938,46 @@ object BoardRenderer {
             }
         }
         return null
+    }
+
+    /**
+     * Nearest pad centre to a screen position, for measuring. Unlike [hitTest]
+     * this does not fall back to the component box: a measurement wants a pad, and
+     * a pad's centre is the datasheet number. When nothing is within [radiusPx] the
+     * raw board point is returned instead, so a bare trace or a blank spot can
+     * still be measured to.
+     */
+    fun snapForMeasure(
+        board: BoardModel,
+        vp: Viewport,
+        sx: Float,
+        sy: Float,
+        radiusPx: Float = 26f,
+    ): MeasurePoint {
+        val b = FloatArray(2)
+        vp.screenToBoard(sx, sy, b)
+        val bx = b[0]
+        val by = b[1]
+        val radiusBoard = radiusPx / vp.scale
+
+        val grid = board.pinGrid
+        val hits = grid.query(bx - radiusBoard, by - radiusBoard, bx + radiusBoard, by + radiusBoard)
+        val radiusSq = radiusBoard * radiusBoard
+        var best = -1
+        var bestDist = Float.MAX_VALUE
+        for (i in 0 until grid.queryCount) {
+            val p = hits[i]
+            if (!sideMatches(board.pinSide(p), vp.side)) continue
+            val dx = board.pinX[p] - bx
+            val dy = board.pinY[p] - by
+            val dist = dx * dx + dy * dy
+            if (dist <= radiusSq && dist < bestDist) {
+                bestDist = dist
+                best = p
+            }
+        }
+        return if (best >= 0) MeasurePoint(best, board.pinX[best], board.pinY[best])
+        else MeasurePoint(-1, bx, by)
     }
 
     private fun firstPinOf(board: BoardModel, component: Int): Int {

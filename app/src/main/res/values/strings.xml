@@ -26,6 +26,16 @@
     <string name="close">Close</string>
     <string name="highlight_net">Net</string>
 
+    <string name="measure">Measure</string>
+    <string name="measure_clear">Clear</string>
+    <string name="measure_hint">Tap a second pad to measure</string>
+    <string name="measure_free_point">free point</string>
+    <string name="measure_distance">%1$s mm</string>
+    <string name="measure_distance_mils">%1$s mil</string>
+    <string name="measure_delta">ΔX %1$s  ΔY %2$s  ∠ %3$s°</string>
+    <string name="measure_gap">gap %1$s mm edge to edge</string>
+    <string name="measure_overlap">pads overlap %1$s mm</string>
+
     <string name="more_options">More options</string>
     <string name="licences">Open source licences</string>
     <string name="licences_title">Open source licences</string>
