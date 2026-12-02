@@ -85,22 +85,34 @@ class Measurement(val from: MeasurePoint, val to: MeasurePoint, private val boar
         val vy = towards.y - point.y
         val len = hypot(vx.toDouble(), vy.toDouble()).toFloat()
         if (len <= 0f) return 0f
-        val ux = vx / len
-        val uy = vy / len
-
-        if (board.pinPadRect(p)) {
-            val hw = board.pinPadW[p] * 0.5f
-            val hh = board.pinPadH[p] * 0.5f
-            val rad = Math.toRadians(board.pinPadRot[p].toDouble())
-            val c = cos(rad).toFloat()
-            val s = sin(rad).toFloat()
-            return hw * abs(ux * c + uy * s) + hh * abs(-ux * s + uy * c)
-        }
-        return board.pinDiameter[p] * 0.5f
+        return pinReachTowards(board, p, vx / len, vy / len)
     }
 
     companion object {
         /** One mil, in millimetres. */
         const val MIL = 0.0254f
     }
+}
+
+/**
+ * Distance from pin [p]'s centre out to its edge along the unit direction
+ * ([ux], [uy]) in board space.
+ *
+ * A rectangular pad uses its real outline, rotated exactly the way
+ * `BoardRenderer.addPadToPath` rotates it: for a rectangle centred on the origin
+ * the boundary distance along a unit direction is `hw*|lx| + hh*|ly|` in the
+ * rectangle's own frame, which is why this stays correct at 90 degrees and at 37.
+ * A round pad uses its diameter.
+ */
+fun pinReachTowards(board: BoardModel, p: Int, ux: Float, uy: Float): Float {
+    if (p < 0 || p >= board.pinCount) return 0f
+    if (board.pinPadRect(p)) {
+        val hw = board.pinPadW[p] * 0.5f
+        val hh = board.pinPadH[p] * 0.5f
+        val rad = Math.toRadians(board.pinPadRot[p].toDouble())
+        val c = cos(rad).toFloat()
+        val s = sin(rad).toFloat()
+        return hw * abs(ux * c + uy * s) + hh * abs(-ux * s + uy * c)
+    }
+    return board.pinDiameter[p] * 0.5f
 }

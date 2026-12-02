@@ -88,12 +88,14 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
 
     // The distance printed on the board next to the dimension line. It is
     // board-space, so it does not change while panning or zooming, and it is
-    // remembered so the draw loop does not allocate a string per frame.
-    val measureReadout = remember(measureFrom, measureTo, board) {
+    // remembered so the draw loop does not allocate a string per frame. The units
+    // come from the same string resource as the card, so the two can never disagree.
+    val distanceText = stringResource(R.string.measure_distance)
+    val measureReadout = remember(measureFrom, measureTo, board, distanceText) {
         val a = measureFrom
         val b = measureTo
         if (a == null || b == null || board == null) null
-        else String.format(Locale.US, "%.3f mm", Measurement(a, b, board).centreMm)
+        else String.format(Locale.US, distanceText, fixed(Measurement(a, b, board).centreMm, 3))
     }
 
     // Fit once the canvas has measured itself.

@@ -86,13 +86,13 @@ fun MeasureCard(
 
             val m = Measurement(from, to, board)
             Text(
-                text = stringResource(R.string.measure_distance, format(m.centreMm, 3)),
+                text = stringResource(R.string.measure_distance, fixed(m.centreMm, 3)),
                 style = MaterialTheme.typography.titleLarge,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = stringResource(R.string.measure_distance_mils, format(m.centreMils, 1)),
+                text = stringResource(R.string.measure_distance_mils, fixed(m.centreMils, 1)),
                 style = MaterialTheme.typography.bodyMedium,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -100,7 +100,7 @@ fun MeasureCard(
             Text(
                 text = stringResource(
                     R.string.measure_delta,
-                    format(m.dxMm, 3), format(m.dyMm, 3), format(m.angleDeg, 1),
+                    fixed(m.dxMm, 3), fixed(m.dyMm, 3), fixed(m.angleDeg, 1),
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
@@ -108,8 +108,8 @@ fun MeasureCard(
             )
             if (m.hasGap) {
                 Text(
-                    text = if (m.gapMm < 0f) stringResource(R.string.measure_overlap, format(-m.gapMm, 3))
-                    else stringResource(R.string.measure_gap, format(m.gapMm, 3)),
+                    text = if (m.gapMm < 0f) stringResource(R.string.measure_overlap, fixed(-m.gapMm, 3))
+                    else stringResource(R.string.measure_gap, fixed(m.gapMm, 3)),
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     color = if (m.gapMm < 0f) MaterialTheme.colorScheme.error
@@ -174,5 +174,5 @@ private fun describeEnd(board: BoardModel, point: MeasurePoint, freePoint: Strin
 }
 
 /** Fixed decimals, always with a dot: the readout is monospace and comparable. */
-private fun format(value: Float, decimals: Int): String =
+internal fun fixed(value: Float, decimals: Int): String =
     String.format(Locale.US, "%.${decimals}f", value)

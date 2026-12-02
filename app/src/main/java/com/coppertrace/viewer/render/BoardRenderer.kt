@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.toArgb
 import com.coppertrace.viewer.core.BoardModel
 import com.coppertrace.viewer.core.CopperModel
 import com.coppertrace.viewer.core.MeasurePoint
+import com.coppertrace.viewer.core.PadSnap
 import com.coppertrace.viewer.core.SpatialGrid
 import kotlin.math.cos
 import kotlin.math.max
@@ -943,9 +944,9 @@ object BoardRenderer {
     /**
      * Nearest pad centre to a screen position, for measuring. Unlike [hitTest]
      * this does not fall back to the component box: a measurement wants a pad, and
-     * a pad's centre is the datasheet number. When nothing is within [radiusPx] the
-     * raw board point is returned instead, so a bare trace or a blank spot can
-     * still be measured to.
+     * a pad's centre is the datasheet number. When nothing is within [radiusPx] of
+     * a centre, and no pad outline contains the point, the raw board point is
+     * returned instead, so a bare trace or a blank spot can still be measured to.
      */
     fun snapForMeasure(
         board: BoardModel,
@@ -956,28 +957,17 @@ object BoardRenderer {
     ): MeasurePoint {
         val b = FloatArray(2)
         vp.screenToBoard(sx, sy, b)
-        val bx = b[0]
-        val by = b[1]
-        val radiusBoard = radiusPx / vp.scale
-
-        val grid = board.pinGrid
-        val hits = grid.query(bx - radiusBoard, by - radiusBoard, bx + radiusBoard, by + radiusBoard)
-        val radiusSq = radiusBoard * radiusBoard
-        var best = -1
-        var bestDist = Float.MAX_VALUE
-        for (i in 0 until grid.queryCount) {
-            val p = hits[i]
-            if (!sideMatches(board.pinSide(p), vp.side)) continue
-            val dx = board.pinX[p] - bx
-            val dy = board.pinY[p] - by
-            val dist = dx * dx + dy * dy
-            if (dist <= radiusSq && dist < bestDist) {
-                bestDist = dist
-                best = p
-            }
-        }
-        return if (best >= 0) MeasurePoint(best, board.pinX[best], board.pinY[best])
-        else MeasurePoint(-1, bx, by)
+        // PadSnap widens the query by the largest pad on the board, so a tap in the
+        // middle of a long bracket pad still finds that pad's centre. That widening
+        // costs the same at every zoom: it is a board-space box, and the grid
+        // already bounds how many pins fall in it.
+        return PadSnap.nearest(
+            board = board,
+            x = b[0],
+            y = b[1],
+            radiusBoard = radiusPx / vp.scale,
+            accept = { p -> sideMatches(board.pinSide(p), vp.side) },
+        )
     }
 
     private fun firstPinOf(board: BoardModel, component: Int): Int {
