@@ -81,6 +81,10 @@ class GenCadCorpusTest {
             // contract the polygon offset broke once, and it is cheap enough to
             // check on every board rather than only on the sample file.
             checkOutlinesStayInsideTheirParts(board)?.let { problems += it }
+            // Anything the renderer still draws a body for has to be small enough
+            // to be a body. The mechanical groups are flagged instead, so a board
+            // that reports one here means the flag stopped working.
+            checkNoGiantPartOutlines(board)?.let { problems += it }
             if (problems.isNotEmpty()) {
                 failures++
                 println("  !! ${f.name}: ${problems.joinToString(", ")}")
@@ -164,6 +168,38 @@ class GenCadCorpusTest {
                 ) {
                     return "${b.compName(c)} outline vertex ($x,$y) outside its own box"
                 }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Null when every part the renderer still draws a body outline for covers a
+     * plausible fraction of the board. A "component" whose pads are spread over
+     * the design - a mounting bracket - has a convex hull that is a wedge across
+     * the whole card, and on this corpus that is always over 100% of the board
+     * area while the largest genuine footprint is 17.3%, so anything drawn above
+     * a quarter means the scattered-part flag stopped working.
+     */
+    private fun checkNoGiantPartOutlines(b: BoardModel): String? {
+        val boardArea = (b.maxX - b.minX).toDouble() * (b.maxY - b.minY)
+        if (boardArea <= 0.0) return null
+        for (c in 0 until b.componentCount) {
+            if (b.compDummy(c) || b.compScattered(c)) continue
+            val vertices = b.polygonVertices(c)
+            if (vertices < 3) continue
+            val start = b.polygonStart(c)
+            var area = 0.0
+            for (v in 0 until vertices) {
+                val w = (v + 1) % vertices
+                area += b.compPoly[start + v * 2] * b.compPoly[start + w * 2 + 1] -
+                    b.compPoly[start + w * 2] * b.compPoly[start + v * 2 + 1]
+            }
+            area = kotlin.math.abs(area) * 0.5
+            if (area > 0.25 * boardArea) {
+                return "${b.compName(c)} outline covers %.1f%% of the board".format(
+                    java.util.Locale.US, 100.0 * area / boardArea
+                )
             }
         }
         return null
