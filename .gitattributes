@@ -1,0 +1,14 @@
+# Keep line endings in the repository as LF so the Kotlin, C++ and CMake
+# sources do not churn when the project is opened on another machine.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.cad binary
+*.brd binary
+*.ovbk binary
+*.jar binary
+*.apk binary
+*.aab binary
+*.jks binary
+*.keystore binary

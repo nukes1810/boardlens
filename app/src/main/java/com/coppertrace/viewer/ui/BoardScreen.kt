@@ -1,0 +1,407 @@
+package com.coppertrace.viewer.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.coppertrace.viewer.R
+import com.coppertrace.viewer.core.BoardModel
+import com.coppertrace.viewer.render.BoardCanvas
+import com.coppertrace.viewer.render.BoardPalette
+import com.coppertrace.viewer.render.BoardRenderer
+import com.coppertrace.viewer.render.Viewport
+import com.coppertrace.viewer.viewmodel.BoardViewModel
+import com.coppertrace.viewer.viewmodel.LoadState
+import kotlinx.coroutines.delay
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
+    val board = viewModel.board
+    val palette = BoardPalette.Dark
+
+    val viewport = remember { Viewport() }
+    val revision = remember { mutableIntStateOf(0) }
+
+    // Selection is keyed to the board instance on purpose. Resetting it from a
+    // LaunchedEffect instead leaves one frame composed against the new board with
+    // the previous board's indices, and that is how this crashed on a real phone:
+    // ArrayIndexOutOfBoundsException length=4 index=269 in BoardModel.compSide,
+    // reached from InspectorCard.
+    val selection = remember(board) { BoardSelection() }
+    var showPartsSheet by remember { mutableStateOf(false) }
+    var showLicences by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var showPins by remember { mutableStateOf(true) }
+    var showLabels by remember { mutableStateOf(true) }
+    var showCopper by remember { mutableStateOf(true) }
+    var showPours by remember { mutableStateOf(true) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // Fit once the canvas has measured itself.
+    LaunchedEffect(viewModel.boardGeneration, board) {
+        val b = board ?: return@LaunchedEffect
+        var attempts = 0
+        while (viewport.canvasWidth == 0f && attempts < 40) {
+            delay(25)
+            attempts++
+        }
+        fit(viewport, b, revision)
+    }
+
+    (viewModel.state as? LoadState.Error)?.let { err ->
+        LaunchedEffect(err.message) {
+            snackbarHostState.showSnackbar(err.message)
+            viewModel.clear()
+        }
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme()) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = viewModel.fileName ?: stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                        )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ),
+                    actions = {
+                        TextButton(onClick = onOpenFile) {
+                            Text(stringResource(R.string.open_file))
+                        }
+                        TextButton(onClick = { showPartsSheet = true }, enabled = board != null) {
+                            Text(stringResource(R.string.parts_list))
+                        }
+                        // Low-frequency things go behind an overflow button: the
+                        // bar is over the board, and every extra button is board
+                        // the user cannot see.
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_more_vert),
+                                contentDescription = stringResource(R.string.more_options),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.licences)) },
+                                onClick = {
+                                    showMenu = false
+                                    showLicences = true
+                                },
+                            )
+                        }
+                    },
+                )
+            },
+        ) { padding ->
+            Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    BoardCanvas(
+                        board = board,
+                        viewport = viewport,
+                        revision = revision,
+                        palette = palette,
+                        selectedComponent = selection.component,
+                        selectedPin = selection.pin,
+                        highlightNet = selection.net,
+                        showPins = showPins,
+                        showLabels = showLabels,
+                        showCopper = showCopper,
+                        showPours = showPours,
+                        onTap = { x, y ->
+                            if (board != null) {
+                                val hit = BoardRenderer.hitTest(board, viewport, x, y)
+                                if (hit != null) {
+                                    selection.component = hit.component
+                                    selection.pin = hit.pin
+                                } else {
+                                    selection.component = -1
+                                    selection.pin = -1
+                                }
+                            }
+                        },
+                        onDoubleTap = {
+                            board?.let { fit(viewport, it, revision) }
+                        },
+                    )
+
+                    if (board == null) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            EmptyBoardPrompt(onOpen = onOpenFile)
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ControlButton(
+                            onClick = { board?.let { fit(viewport, it, revision) } },
+                            label = stringResource(R.string.fit),
+                            contentDescription = stringResource(R.string.fit),
+                        )
+                        ControlButton(
+                            onClick = {
+                                if (viewport.zoomAround(1.6f, viewport.canvasWidth / 2f, viewport.canvasHeight / 2f))
+                                    revision.intValue++
+                            },
+                            label = "+",
+                            contentDescription = stringResource(R.string.zoom_in),
+                        )
+                        ControlButton(
+                            onClick = {
+                                if (viewport.zoomAround(1f / 1.6f, viewport.canvasWidth / 2f, viewport.canvasHeight / 2f))
+                                    revision.intValue++
+                            },
+                            label = "\u2212",
+                            contentDescription = stringResource(R.string.zoom_out),
+                        )
+                        ControlButton(
+                            onClick = {
+                                viewport.rotationDeg = (viewport.rotationDeg + 90f) % 360f
+                                board?.let { fit(viewport, it, revision) }
+                            },
+                            label = "90°",
+                            contentDescription = stringResource(R.string.rotate),
+                        )
+                        ControlButton(
+                            onClick = {
+                                viewport.mirrored = !viewport.mirrored
+                                revision.intValue++
+                            },
+                            label = "⇄",
+                            contentDescription = stringResource(R.string.mirror),
+                        )
+                        ControlButton(
+                            onClick = {
+                                viewport.side = when (viewport.side) {
+                                    Viewport.SIDE_BOTH -> Viewport.SIDE_TOP
+                                    Viewport.SIDE_TOP -> Viewport.SIDE_BOTTOM
+                                    else -> Viewport.SIDE_BOTH
+                                }
+                                revision.intValue++
+                            },
+                            label = when (viewport.side) {
+                                Viewport.SIDE_TOP -> "T"
+                                Viewport.SIDE_BOTTOM -> "B"
+                                else -> "⇕"
+                            },
+                            contentDescription = stringResource(R.string.side_both),
+                        )
+                        ControlButton(
+                            onClick = { showPins = !showPins; revision.intValue++ },
+                            label = "P",
+                            contentDescription = stringResource(R.string.show_pins),
+                            active = showPins,
+                        )
+                        ControlButton(
+                            onClick = { showCopper = !showCopper; revision.intValue++ },
+                            label = "C",
+                            contentDescription = stringResource(R.string.show_copper),
+                            active = showCopper,
+                        )
+                        ControlButton(
+                            onClick = { showPours = !showPours; revision.intValue++ },
+                            label = "O",
+                            contentDescription = stringResource(R.string.show_pours),
+                            active = showPours,
+                        )
+                    }
+
+                    // Bounds-checked as well as keyed: the index can only ever come
+                    // from hitTest or the parts list, but a corrupt board can put a
+                    // bad owner on a pin, and one bad index kills the process here.
+                    if (board != null && selection.component in 0 until board.componentCount) {
+                        InspectorCard(
+                            board = board,
+                            component = selection.component,
+                            selectedPin = selection.pin,
+                            highlightNet = selection.net,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(10.dp),
+                            onClose = {
+                                selection.component = -1
+                                selection.pin = -1
+                            },
+                            onSelectPin = { selection.pin = it },
+                            onHighlightNet = { selection.net = it },
+                        )
+                    }
+
+                    if (viewModel.state is LoadState.Loading) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
+
+                StatusBar(board = board, viewport = viewport, revision = revision)
+            }
+        }
+
+        if (showPartsSheet && board != null) {
+            PartsListSheet(
+                board = board,
+                query = query,
+                onQueryChange = { query = it },
+                selectedComponent = selection.component,
+                highlightNet = selection.net,
+                onDismiss = { showPartsSheet = false },
+                onPickComponent = { index ->
+                    selection.component = index
+                    selection.pin = BoardRenderer.firstPinOfComponent(board, index)
+                    viewport.centerOn(board.compCenterX[index], board.compCenterY[index])
+                    revision.intValue++
+                    showPartsSheet = false
+                },
+                onPickNet = { index ->
+                    selection.net = index
+                    val first = BoardRenderer.firstPinOfNet(board, index)
+                    if (first >= 0) {
+                        viewport.centerOn(board.pinX[first], board.pinY[first])
+                    }
+                    revision.intValue++
+                    showPartsSheet = false
+                },
+            )
+        }
+
+        if (showLicences) {
+            LicencesSheet(onDismiss = { showLicences = false })
+        }
+    }
+}
+
+/**
+ * Component / pin / net the user has picked. Held in an object that is
+ * `remember`ed against the [com.coppertrace.viewer.core.BoardModel] instance,
+ * so swapping boards throws the old indices away in the same frame the new board
+ * is composed.
+ */
+private class BoardSelection {
+    var component by mutableIntStateOf(-1)
+    var pin by mutableIntStateOf(-1)
+    var net by mutableIntStateOf(-1)
+}
+
+private fun fit(viewport: Viewport, board: BoardModel, revision: MutableIntState) {
+    // The bounding box is pins + outline + copper, but pads hang off their pins
+    // and part names hang off their boxes, so fitting the raw box puts the edge
+    // parts flush against the canvas with their labels cut off. The largest pad
+    // reach would shrink a board like a GPU by a third, so take it only up to a
+    // few percent of the board size: enough for labels and normal pads, and the
+    // rare bracket tab is allowed to hang over.
+    val span = maxOf(
+        (board.maxX - board.minX).toFloat(),
+        (board.maxY - board.minY).toFloat(),
+    )
+    val margin = minOf(board.maxPadReach, span * 0.04f)
+    viewport.fit(
+        board.minX.toFloat(), board.minY.toFloat(),
+        board.maxX.toFloat(), board.maxY.toFloat(),
+        margin = margin,
+    )
+    viewport.rememberFitScale()
+    revision.intValue++
+}
+
+@Composable
+private fun StatusBar(
+    board: BoardModel?,
+    viewport: Viewport,
+    revision: MutableIntState,
+) {
+    // revision is read so the bar refreshes when the viewport changes.
+    @Suppress("UNUSED_EXPRESSION")
+    revision.intValue
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            // The track count is the visible proof that routed copper made it in:
+            // a GenCAD board that shows 0 tracks is a parser bug, and this is the
+            // only place it is obvious without opening logcat.
+            //
+            // One line, ellipsised: this bar sits on top of the board, and a text
+            // that wraps to three lines hides a third of the view.
+            text = when {
+                board == null -> stringResource(R.string.no_board_loaded)
+                board.copper != null && board.copper!!.trackCount > 0 -> stringResource(
+                    R.string.status_counts_copper,
+                    board.componentCount, board.pinCount, board.netCount, board.copper!!.trackCount,
+                )
+                else -> stringResource(
+                    R.string.status_counts, board.componentCount, board.pinCount, board.netCount,
+                )
+            },
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .padding(end = 12.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = stringResource(R.string.zoom_percent, viewport.zoomPercent()),
+            maxLines = 1,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

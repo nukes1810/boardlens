@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Debug-only manifest. Merged into the debug variant, never into release.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!--
+            Lets simpleperf attach from adb shell on a user build, using its app
+            recording mode. This is how the GenCAD parse cost was attributed on a
+            real phone: the load-phase log said "scan 5.5 s" and nothing above it
+            said why, and guessing at ART performance is how the 18 s native path
+            survived this long.
+        -->
+        <profileable android:shell="true" />
+    </application>
+
+</manifest>

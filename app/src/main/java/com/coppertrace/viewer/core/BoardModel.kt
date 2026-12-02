@@ -1,0 +1,243 @@
+package com.coppertrace.viewer.core
+
+/**
+ * A parsed board, flattened into primitive arrays so drawing a 50k-pin board
+ * stays allocation-free. All coordinates are in board units (mil for .brd);
+ * [unitsPerMm] converts them to millimetres.
+ */
+class BoardModel(
+    val formatName: String,
+    val unitsPerMm: Float,
+
+    val minX: Int,
+    val minY: Int,
+    val maxX: Int,
+    val maxY: Int,
+
+    val componentCount: Int,
+    val compName: IntArray,
+    val compMfg: IntArray,
+    val compPinCount: IntArray,
+    val compType: IntArray,
+    val compFlags: IntArray,
+    val compCenterX: FloatArray,
+    val compCenterY: FloatArray,
+    val compExpanse: FloatArray,
+    /** Packed x/y pairs: the 4-corner outline (if any) followed by the hull. */
+    val compPoly: FloatArray,
+    /** Index into [compPoly] where this component's polygons start. */
+    val compPolyOffset: IntArray,
+    val compHullCount: IntArray,
+    val compMinX: FloatArray,
+    val compMinY: FloatArray,
+    val compMaxX: FloatArray,
+    val compMaxY: FloatArray,
+
+    val pinCount: Int,
+    val pinComp: IntArray,
+    val pinNet: IntArray,
+    val pinNumber: IntArray,
+    val pinName: IntArray,
+    val pinFlags: IntArray,
+    val pinX: FloatArray,
+    val pinY: FloatArray,
+    val pinDiameter: FloatArray,
+
+    /**
+     * Real pad outlines, in board units: full width, full height and rotation in
+     * degrees. Empty when the format does not describe pad geometry — a .brd
+     * boardview only stores a diameter — in which case the renderer draws the
+     * round `pinDiameter` dot it has always drawn.
+     *
+     * This matters more than it sounds: a bracket tab or an antenna contact can
+     * be 1900 x 55 mil, and drawing that as a circle puts a 48 mm disc on the
+     * board. GenCAD carries the true outline in `$PADS`, so the pads it feeds
+     * these arrays are drawn as the shapes they are.
+     */
+    val pinPadW: FloatArray = FloatArray(0),
+    val pinPadH: FloatArray = FloatArray(0),
+    val pinPadRot: FloatArray = FloatArray(0),
+
+    val netCount: Int,
+    val netName: IntArray,
+    val netNumber: IntArray,
+    val netPinCount: IntArray,
+    val netFlags: IntArray,
+
+    val outlinePoints: IntArray,
+    val outlineSegments: IntArray,
+
+    val strings: Array<String>,
+
+    /**
+     * Routed copper, when the format carries it. Null for formats that do not
+     * (a .brd boardview has no copper at all), which is why the renderer treats
+     * it as an optional pass rather than a table that is always there.
+     */
+    val copper: CopperModel? = null,
+) {
+    fun compName(i: Int) = strings[safeIndex(compName, i)]
+    fun compMfg(i: Int) = strings[safeIndex(compMfg, i)]
+    fun pinNumber(i: Int) = strings[safeIndex(pinNumber, i)]
+    fun pinName(i: Int) = strings[safeIndex(pinName, i)]
+    fun netName(i: Int) = strings[safeIndex(netName, i)]
+
+    /** Corrupt files can hold a string offset that is not in the pool. */
+    private fun safeIndex(table: IntArray, i: Int): Int {
+        if (i < 0 || i >= table.size) return 0
+        val s = table[i]
+        return if (s in strings.indices) s else 0
+    }
+
+    fun compSmd(i: Int) = compFlags[i] and FLAG_COMP_SMD != 0
+    fun compDummy(i: Int) = compFlags[i] and FLAG_COMP_DUMMY != 0
+    fun compHasOutline(i: Int) = compFlags[i] and FLAG_COMP_HAS_OUTLINE != 0
+    fun compHasHull(i: Int) = compFlags[i] and FLAG_COMP_HAS_HULL != 0
+    fun compSide(i: Int) = (compFlags[i] ushr COMP_SIDE_SHIFT) and 0x3
+
+    /** Pin::type needs three bits (values 0..4), so the mask must not be 0x3. */
+    fun pinType(i: Int) = pinFlags[i] and 0x7
+    fun pinFromDummyComponent(i: Int) = pinFlags[i] and FLAG_PIN_DUMMY_COMP != 0
+    fun pinSide(i: Int) = (pinFlags[i] ushr PIN_SIDE_SHIFT) and 0x3
+
+    /**
+     * A via, drawn as a ring instead of a filled pad: the hole is the point of
+     * it, and a filled dot at board-level zoom turns a routed board into soup.
+     */
+    fun pinVia(i: Int) = pinFlags[i] and FLAG_PIN_VIA != 0
+
+    /**
+     * True when pin [i] has a real rectangular outline in [pinPadW]/[pinPadH]
+     * rather than just a diameter. Round pads report false so the renderer keeps
+     * drawing them as circles.
+     */
+    fun pinPadRect(i: Int): Boolean =
+        i < pinPadW.size && i < pinPadH.size &&
+            pinPadW[i] > 0f && pinPadH[i] > 0f &&
+            kotlin.math.abs(pinPadW[i] - pinPadH[i]) > 0.01f * maxOf(pinPadW[i], pinPadH[i])
+
+    /**
+     * Half the diagonal of the largest rectangular pad, in board units: how far
+     * a pad can reach from its own centre. The culling window is widened by this
+     * so a long pad whose centre sits just off screen is still drawn.
+     */
+    val maxPadReach: Float by lazy {
+        var best = 0f
+        for (i in pinPadW.indices) {
+            if (i >= pinPadH.size) break
+            val w = pinPadW[i]; val h = pinPadH[i]
+            if (w <= 0f || h <= 0f) continue
+            val d = kotlin.math.hypot(w.toDouble(), h.toDouble()) * 0.5
+            if (d > best) best = d.toFloat()
+        }
+        best
+    }
+
+    fun netGround(i: Int) = netFlags[i] and FLAG_NET_GROUND != 0
+    fun netSide(i: Int) = (netFlags[i] ushr COMP_SIDE_SHIFT) and 0x3
+
+    /** Start index and vertex count of the polygon to draw for component [i]. */
+    fun polygonStart(i: Int): Int = compPolyOffset[i] + if (compHasHull(i)) 8 else 0
+
+    /**
+     * Upstream draws the convex hull when the parser produced one, otherwise the
+     * four-point `outline` box that sits at the head of the block. Most parts
+     * have no hull, so the box fallback is what draws the bulk of the geometry.
+     *
+     * Clamped against the polygon array: `comp_hull_count` comes straight out of
+     * the file, and a value larger than the vertices the decoder actually stored
+     * would make the renderer read past the end of [compPoly] and kill the app.
+     */
+    fun polygonVertices(i: Int): Int {
+        val start = polygonStart(i)
+        val want = if (compHasHull(i)) compHullCount[i] else 4
+        val room = (compPoly.size - start) / 2
+        return if (want < room) want else room.coerceAtLeast(0)
+    }
+
+    /**
+     * Pins grouped by owning component, as a CSR index: the pins of component
+     * [c] are `compPinIndex[compPinStart[c] until compPinStart[c+1]]`. Parsers
+     * do not keep pins in component order (GenCAD appends every via at the
+     * end), so the order is rebuilt once here instead of scanned per tap.
+     */
+    val compPinStart: IntArray by lazy { groupStarts(pinComp, componentCount) }
+    val compPinIndex: IntArray by lazy { groupOrder(pinComp, componentCount, compPinStart) }
+
+    /** Pins grouped by net, same CSR shape as [compPinIndex]. */
+    val netPinStart: IntArray by lazy { groupStarts(pinNet, netCount) }
+    val netPinIndex: IntArray by lazy { groupOrder(pinNet, netCount, netPinStart) }
+
+    /**
+     * Spatial index over pin positions. The renderer and the tap handler use it so
+     * a frame costs what is on screen instead of what is in the file: without it a
+     * 50k-pin board pays a full pin sweep per frame to draw a few hundred pads.
+     */
+    val pinGrid: SpatialGrid by lazy { SpatialGrid.ofPoints(pinX, pinY) }
+
+    /** Spatial index over component boxes. */
+    val componentGrid: SpatialGrid by lazy {
+        SpatialGrid.ofBoxes(compMinX, compMinY, compMaxX, compMaxY)
+    }
+
+    /** Spatial index over the board edge segments, which dominate GenCAD files. */
+    val outlineGrid: SpatialGrid by lazy { SpatialGrid.ofSegments(outlineSegments) }
+
+    /** Half-open range of pin indices owned by component [c]. */
+    fun compPinRange(c: Int): IntRange {
+        if (c < 0 || c >= componentCount) return IntRange.EMPTY
+        return compPinStart[c] until compPinStart[c + 1]
+    }
+
+    /** Half-open range of pin indices belonging to net [n]. */
+    fun netPinRange(n: Int): IntRange {
+        if (n < 0 || n >= netCount) return IntRange.EMPTY
+        return netPinStart[n] until netPinStart[n + 1]
+    }
+
+    private fun groupStarts(keys: IntArray, groups: Int): IntArray {
+        val starts = IntArray(groups + 1)
+        for (k in keys) if (k in 0 until groups) starts[k + 1]++
+        for (g in 1..groups) starts[g] += starts[g - 1]
+        return starts
+    }
+
+    private fun groupOrder(keys: IntArray, groups: Int, starts: IntArray): IntArray {
+        val order = IntArray(keys.size)
+        val cursor = starts.copyOf(groups)
+        for (p in keys.indices) {
+            val k = keys[p]
+            if (k in 0 until groups) order[cursor[k]++] = p
+        }
+        return order
+    }
+
+    companion object {
+        const val SIDE_BOTH = 2
+        const val SIDE_TOP = 0
+        const val SIDE_BOTTOM = 1
+
+        const val FLAG_COMP_SMD = 1
+        const val FLAG_COMP_DUMMY = 2
+        const val FLAG_COMP_HAS_OUTLINE = 4
+        const val FLAG_COMP_HAS_HULL = 8
+        const val FLAG_COMP_HAS_BOX = 16
+
+        const val FLAG_PIN_DUMMY_COMP = 8
+        const val FLAG_PIN_VIA = 64
+        const val FLAG_NET_GROUND = 1
+
+        // Component/net side lives at bits 6-7; pin side at bits 4-5. They differ
+        // because the component flags reach bit 4, and pin type needs bits 0-2.
+        // Pin flags therefore have bit 6 free for FLAG_PIN_VIA.
+        const val COMP_SIDE_SHIFT = 6
+        const val PIN_SIDE_SHIFT = 4
+
+        // Pin types, mirroring Pin::EPinType upstream.
+        const val PIN_TYPE_UNKNOWN = 0
+        const val PIN_TYPE_NOT_CONNECTED = 1
+        const val PIN_TYPE_COMPONENT = 2
+        const val PIN_TYPE_VIA = 3
+        const val PIN_TYPE_TEST_PAD = 4
+    }
+}

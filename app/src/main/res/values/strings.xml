@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CopperTrace</string>
+
+    <string name="open_board_file">Open board file</string>
+    <string name="open_file">Open</string>
+    <string name="no_board_loaded">No board loaded</string>
+    <string name="open_a_board_hint">Open a .cad (GenCAD) or .brd boardview file to start. You can also open files straight from a file manager.</string>
+    <string name="native_library_missing">Native library failed to load</string>
+
+    <string name="fit">Fit</string>
+    <string name="zoom_in">Zoom in</string>
+    <string name="zoom_out">Zoom out</string>
+    <string name="rotate">Rotate 90°</string>
+    <string name="mirror">Mirror</string>
+    <string name="side_both">Both sides</string>
+    <string name="side_top">Top</string>
+    <string name="side_bottom">Bottom</string>
+    <string name="show_pins">Show pins</string>
+    <string name="show_copper">Show routed copper</string>
+    <string name="show_pours">Show copper pours</string>
+    <string name="parts_list">Parts</string>
+    <string name="search_hint">Search</string>
+    <string name="tab_parts">Parts</string>
+    <string name="tab_nets">Nets</string>
+    <string name="close">Close</string>
+    <string name="highlight_net">Net</string>
+
+    <string name="more_options">More options</string>
+    <string name="licences">Open source licences</string>
+    <string name="licences_title">Open source licences</string>
+    <string name="licences_summary">CopperTrace is built from open source code. Its licences are reproduced in full below.</string>
+
+    <string name="status_counts">%1$d parts · %2$d pins · %3$d nets</string>
+    <string name="status_counts_copper">%1$d parts · %2$d pins · %3$d nets · %4$d tracks</string>
+    <string name="zoom_percent">%1$d%%</string>
+
+    <plurals name="pin_count">
+        <item quantity="one">%1$d pin</item>
+        <item quantity="other">%1$d pins</item>
+    </plurals>
+</resources>

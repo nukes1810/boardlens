@@ -1,0 +1,24 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+build/
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Signing material never belongs in a repository.
+/keystore.properties
+*.jks
+*.keystore
+
+# A local clone of upstream OpenBoardView, kept only as a reference while the
+# port is in progress. It is not part of this project and is not published.
+/.upstream/
+
+# A local corpus of real boardviews drives the parser tests; the boards
+# themselves are not part of the project.
+/samples/*.cad
+/samples/*.brd

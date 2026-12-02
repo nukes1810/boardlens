@@ -1,0 +1,958 @@
+package com.coppertrace.viewer.render
+
+import android.graphics.Paint
+import android.util.Log
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import com.coppertrace.viewer.core.BoardModel
+import com.coppertrace.viewer.core.CopperModel
+import com.coppertrace.viewer.core.SpatialGrid
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+data class BoardPalette(
+    val background: Color,
+    val boardOutline: Color,
+    val partOutline: Color,
+    val partFill: Color,
+    val partText: Color,
+    val pin: Color,
+    val pinTestPad: Color,
+    val pinText: Color,
+    val selectedPart: Color,
+    val selectedPin: Color,
+    val netHighlight: Color,
+    val netWeb: Color,
+    /**
+     * Routed copper, one colour per outer layer. Two colours is the whole point:
+     * on a phone board most of the routing is on the opposite layer to the parts
+     * you are looking at, and one colour would flatten the two into a blob.
+     */
+    val copperTop: Color,
+    val copperBottom: Color,
+    /** Copper-pour and keepout outlines: real geometry, but background detail. */
+    val pourTop: Color,
+    val pourBottom: Color,
+) {
+    companion object {
+        /** Close to OpenBoardView's default "green" scheme, tuned for OLED phones. */
+        val Dark = BoardPalette(
+            background = Color(0xFF07090A),
+            boardOutline = Color(0xFF31404A),
+            partOutline = Color(0xFF8FA3AE),
+            partFill = Color(0x14A8BFCC),
+            partText = Color(0xFFBFD4E0),
+            pin = Color(0xFFE9B38C),
+            pinTestPad = Color(0xFF7FD4A0),
+            pinText = Color(0xFFD9E6EE),
+            selectedPart = Color(0xFF35C2FF),
+            selectedPin = Color(0xFFFFD54F),
+            netHighlight = Color(0xFFFFC107),
+            netWeb = Color(0x59FFC107),
+            copperTop = Color(0xFFD2603C),
+            copperBottom = Color(0xFF3C7FD2),
+            pourTop = Color(0x40D2603C),
+            pourBottom = Color(0x403C7FD2),
+        )
+    }
+}
+
+class HitResult(val component: Int, val pin: Int)
+
+/**
+ * Canvas renderer. Everything is viewport-culled: a phone board has tens of
+ * thousands of pins and only a few hundred are on screen at a time.
+ */
+object BoardRenderer {
+
+    private const val TAG = "CopperTrace"
+    private const val MIN_PIN_PX = 1.2f
+
+    // Styling for drawPinMark.
+    private const val MARK_SELECTED = 0
+    private const val MARK_NET = 1
+    private const val MARK_COMPONENT = 2
+
+    // Component label sizing. Upstream draws part names at a fixed 10 px, which is
+    // unreadable on a phone; here the text grows with the part box up to a cap.
+    private const val MIN_LABEL_PX = 9f
+    private const val MAX_LABEL_PX = 34f
+    private const val SELECTED_LABEL_PX = 18f
+    private const val PIN_LABEL_PX = 15f
+
+    // A part whose box is too small for its designator still gets a fixed-size
+    // label once it is large enough on screen that the labels cannot overlap.
+    private const val SPILL_LABEL_PX = 15f
+    private const val SPILL_LABEL_MIN_W_PX = 42f
+    private const val SPILL_LABEL_MIN_H_PX = 16f
+
+    private var lastSlowFrameLog = 0L
+
+    private val fillPaint = Paint().apply { style = Paint.Style.FILL; isAntiAlias = true }
+    private val strokePaint = Paint().apply {
+        style = Paint.Style.STROKE
+        isAntiAlias = true
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val textPaint = Paint().apply { isAntiAlias = true }
+
+    /**
+     * Copper is drawn in batches of one [android.graphics.Path] per
+     * (layer side, pour class, stroke width). A path carries a single stroke
+     * width, and a real board uses 26 different trace widths, so batching by
+     * quantised width is what keeps a frame at ~50 draw calls instead of one
+     * per segment.
+     */
+    private val copperPaint = Paint().apply {
+        style = Paint.Style.STROKE
+        isAntiAlias = true
+        strokeCap = Paint.Cap.BUTT
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    /**
+     * Stroke widths a copper batch can have, in screen pixels. A segment whose
+     * real width projects below the first entry is not drawn at all: at board
+     * level that removes almost every pour outline, which is both correct and
+     * the single biggest saving in the copper pass.
+     */
+    private val copperWidths = floatArrayOf(
+        0.5f, 0.7f, 1.0f, 1.4f, 2.0f, 2.8f, 4.0f, 5.6f, 8.0f, 11.0f, 16.0f, 22.0f, 30.0f, 40.0f,
+    )
+    private val copperPaths = Array(4) { Array(copperWidths.size) { android.graphics.Path() } }
+    private val viaTopPath = android.graphics.Path()
+    private val viaBottomPath = android.graphics.Path()
+    private val highlightPath = android.graphics.Path()
+    private val corner = FloatArray(2)
+    private val path = android.graphics.Path()
+    private val partFillPath = android.graphics.Path()
+    private val partStrokePath = android.graphics.Path()
+    private val pinPath = android.graphics.Path()
+    private val testPadPath = android.graphics.Path()
+
+    /** Scratch path for the one-off pad draws (selected pin, highlighted net). */
+    private val singlePadPath = android.graphics.Path()
+
+    // Deferred part labels, see queueLabel.
+    private var labelCount = 0
+    private var labelTexts = arrayOfNulls<String>(1024)
+    private var labelXs = FloatArray(1024)
+    private var labelYs = FloatArray(1024)
+    private var labelSizes = FloatArray(1024)
+    private var labelColours = IntArray(1024)
+    private var labelHalos = BooleanArray(1024)
+
+    /**
+     * Draws one frame. [compact] drops the expensive extras (part fills and text
+     * labels) and is used while a gesture is in progress: recording thousands of
+     * polygons and measuring thousands of strings each frame is what pushed the
+     * main thread past the 5 s input deadline on a real phone.
+     */
+    fun draw(
+        scope: DrawScope,
+        board: BoardModel,
+        vp: Viewport,
+        palette: BoardPalette,
+        selectedComponent: Int = -1,
+        selectedPin: Int = -1,
+        highlightNet: Int = -1,
+        showPins: Boolean = true,
+        showLabels: Boolean = true,
+        /**
+         * Draw routed copper. This is the layer that makes a boardview read as a
+         * board rather than as a parts diagram.
+         */
+        showCopper: Boolean = true,
+        /**
+         * Draw copper-pour and keepout outlines. On this corpus they are 77% of
+         * all segments and mostly ground-plane borders, so they get a switch of
+         * their own: turning them off leaves the signal traces, which is what
+         * anyone tracing one net actually wants to see.
+         */
+        showPours: Boolean = true,
+        compact: Boolean = false,
+    ) {
+        val canvas = scope.drawContext.canvas
+        val native = canvas.nativeCanvas
+        val w = scope.size.width
+        val h = scope.size.height
+        val startedAt = System.nanoTime()
+
+        native.drawColor(palette.background.toArgb())
+
+        // Visible board-space window, used for culling.
+        val visMinX: Float
+        val visMinY: Float
+        val visMaxX: Float
+        val visMaxY: Float
+        run {
+            var minX = Float.MAX_VALUE
+            var minY = Float.MAX_VALUE
+            var maxX = -Float.MAX_VALUE
+            var maxY = -Float.MAX_VALUE
+            for (sx in floatArrayOf(0f, w)) {
+                for (sy in floatArrayOf(0f, h)) {
+                    vp.screenToBoard(sx, sy, corner)
+                    minX = min(minX, corner[0]); maxX = max(maxX, corner[0])
+                    minY = min(minY, corner[1]); maxY = max(maxY, corner[1])
+                }
+            }
+            val padX = (maxX - minX) * 0.05f
+            val padY = (maxY - minY) * 0.05f
+            visMinX = minX - padX; visMaxX = maxX + padX
+            visMinY = minY - padY; visMaxY = maxY + padY
+        }
+
+        // --- board outline ------------------------------------------------
+        // A GenCAD board edge is tens of thousands of segments, and at board level
+        // almost all of them are on screen, so they go into a single path: one
+        // drawPath costs a fraction of thousands of drawLine calls. When zoomed in
+        // the grid keeps that scan proportional to the visible edge.
+        path.reset()
+        val segsDrawn = appendSegmentPairs(
+            path, board.outlineSegments, board.outlineGrid, vp, visMinX, visMinY, visMaxX, visMaxY
+        ) + appendPoints(path, board.outlinePoints, vp, visMinX, visMinY, visMaxX, visMaxY)
+        strokePaint.color = palette.boardOutline.toArgb()
+        strokePaint.strokeWidth = 1.5f
+        native.drawPath(path, strokePaint)
+
+        // --- routed copper -------------------------------------------------
+        // Under the parts: on a real board the copper is what sits between the
+        // pads, and drawing it on top would hide the designators it connects.
+        var tracksDrawn = 0
+        var tracksSeen = 0
+        if (showCopper) {
+            val copper = board.copper
+            if (copper != null) {
+                tracksDrawn = drawCopper(native, board, copper, vp, palette, highlightNet, showPours,
+                    visMinX, visMinY, visMaxX, visMaxY)
+                tracksSeen = copper.trackGrid.queryCount
+            }
+        }
+
+        // --- component outlines ------------------------------------------
+        // Grid query, not a sweep of every part: the visible window usually holds a
+        // few percent of the components on a large board.
+        val compGrid = board.componentGrid
+        val compHits = compGrid.query(visMinX, visMinY, visMaxX, visMaxY)
+        val compHitCount = compGrid.queryCount
+        partFillPath.reset()
+        partStrokePath.reset()
+        var selectedBase = -1
+        var selectedVertices = 0
+        var partsDrawn = 0
+        for (hit in 0 until compHitCount) {
+            val c = compHits[hit]
+            if (board.compDummy(c)) continue
+            if (!sideMatches(board.compSide(c), vp.side)) continue
+            if (board.compMaxX[c] < visMinX || board.compMinX[c] > visMaxX ||
+                board.compMaxY[c] < visMinY || board.compMinY[c] > visMaxY
+            ) continue
+            if (!board.compHasOutline(c)) continue
+
+            val vertexCount = board.polygonVertices(c)
+            if (vertexCount < 3) continue
+            val base = board.polygonStart(c)
+
+            if (c == selectedComponent) {
+                selectedBase = base
+                selectedVertices = vertexCount
+            } else {
+                // The fill is the expensive half: thousands of closed polygons have
+                // to be scanned, so it is the first thing dropped while dragging.
+                if (!compact)
+                    addPolygon(partFillPath, board.compPoly, base, vertexCount, vp)
+                addPolygon(partStrokePath, board.compPoly, base, vertexCount, vp)
+            }
+            partsDrawn++
+
+            val wpx = (board.compMaxX[c] - board.compMinX[c]) * vp.scale
+            val hpx = (board.compMaxY[c] - board.compMinY[c]) * vp.scale
+            if (showLabels && !compact) {
+                val label = board.compName(c)
+                if (label.isNotEmpty()) {
+                    // Size the designator to the part rather than using one fixed
+                    // value: upstream caps component labels at 10 px, which is
+                    // unreadable once you zoom in on a small part such as C12.
+                    var labelSize = labelSizeFor(label, wpx, hpx)
+                    textPaint.textSize = labelSize
+                    var tw = textPaint.measureText(label)
+                    var fits = tw + 2f < wpx && labelSize + 2f < hpx
+                    var spill = false
+                    if (!fits && wpx >= SPILL_LABEL_MIN_W_PX && hpx >= SPILL_LABEL_MIN_H_PX) {
+                        // Part too small to hold its own text but big enough on screen
+                        // that a fixed-size label will not collide with its neighbours:
+                        // let it spill out of the outline instead of hiding it.
+                        labelSize = SPILL_LABEL_PX
+                        textPaint.textSize = labelSize
+                        tw = textPaint.measureText(label)
+                        fits = true
+                        spill = true
+                    }
+                    if (fits) {
+                        val cx = vp.boardToScreenX(board.compCenterX[c], board.compCenterY[c])
+                        val cy = vp.boardToScreenY(board.compCenterX[c], board.compCenterY[c])
+                        queueLabel(
+                            label, cx - tw / 2f, cy + labelSize / 3f, labelSize,
+                            (if (c == selectedComponent) palette.selectedPart else palette.partText).toArgb(),
+                            spill,
+                        )
+                    }
+                }
+            }
+        }
+        fillPaint.color = palette.partFill.toArgb()
+        native.drawPath(partFillPath, fillPaint)
+        strokePaint.color = palette.partOutline.toArgb()
+        strokePaint.strokeWidth = 1.1f
+        native.drawPath(partStrokePath, strokePaint)
+
+        if (selectedVertices >= 3) {
+            partStrokePath.reset()
+            addPolygon(partStrokePath, board.compPoly, selectedBase, selectedVertices, vp)
+            fillPaint.color = palette.selectedPart.copy(alpha = 0.16f).toArgb()
+            native.drawPath(partStrokePath, fillPaint)
+            strokePaint.color = palette.selectedPart.toArgb()
+            strokePaint.strokeWidth = 2.2f
+            native.drawPath(partStrokePath, strokePaint)
+            // The selected part's designator is always drawn, and never tiny: this
+            // is the label the user is actually reading, so it gets a floor well
+            // above the fit-inside-the-outline rule used for the rest.
+            if (selectedComponent in 0 until board.componentCount) {
+                val label = board.compName(selectedComponent)
+                if (label.isNotEmpty()) {
+                    val wpx = (board.compMaxX[selectedComponent] - board.compMinX[selectedComponent]) * vp.scale
+                    val hpx = (board.compMaxY[selectedComponent] - board.compMinY[selectedComponent]) * vp.scale
+                    val labelSize = min(MAX_LABEL_PX, max(SELECTED_LABEL_PX, labelSizeFor(label, wpx, hpx)))
+                    textPaint.textSize = labelSize
+                    val tw = textPaint.measureText(label)
+                    val cx = vp.boardToScreenX(board.compCenterX[selectedComponent], board.compCenterY[selectedComponent])
+                    val cy = vp.boardToScreenY(board.compCenterX[selectedComponent], board.compCenterY[selectedComponent])
+                    val tx = cx - tw / 2f
+                    val ty = cy + labelSize / 3f
+                    queueLabel(label, tx, ty, labelSize, palette.selectedPart.toArgb(), true)
+                }
+            }
+        }
+
+        // --- pins ----------------------------------------------------------
+        var pinsDrawn = 0
+        var pinHitCount = 0
+        if (showPins) {
+            // Pads are batched into two paths: regular pads and the test pads that
+            // belong to the dummy component. Only the handful of selected /
+            // highlighted ones are drawn on their own.
+            //
+            // The query window is widened by the largest pad that can still be
+            // drawn, so a pad whose centre sits just off screen but whose body
+            // overlaps the edge is not missed. Clamped, because at board-level zoom
+            // an unclamped pad radius would ask for the whole board again.
+            val padPad = min(
+                max(48f, board.maxPadReach * vp.scale) / vp.scale,
+                (visMaxX - visMinX) * 0.25f,
+            )
+            val pinGrid = board.pinGrid
+            val pinHits = pinGrid.query(visMinX - padPad, visMinY - padPad, visMaxX + padPad, visMaxY + padPad)
+            val pinHitCount = pinGrid.queryCount
+            pinPath.reset()
+            testPadPath.reset()
+            viaTopPath.reset()
+            viaBottomPath.reset()
+            for (hit in 0 until pinHitCount) {
+                val p = pinHits[hit]
+                if (!sideMatches(board.pinSide(p), vp.side)) continue
+                val bx = board.pinX[p]
+                val by = board.pinY[p]
+                if (bx < visMinX || bx > visMaxX || by < visMinY || by > visMaxY) continue
+
+                // Upstream draws the pad as `diameter * scale` (the value behaves
+                // as a radius), so match that rather than halving it.
+                val r = board.pinDiameter[p] * vp.scale
+                if (r < MIN_PIN_PX) continue
+                val target = when {
+                    // A via is a hole with a ring of copper around it, not a pad you
+                    // can solder to. Drawing it as a filled dot turns a routed board
+                    // into a field of noise; a ring reads as what it is.
+                    board.pinVia(p) -> if (board.pinSide(p) == BoardModel.SIDE_BOTTOM)
+                        viaBottomPath else viaTopPath
+                    board.pinFromDummyComponent(p) -> testPadPath
+                    else -> pinPath
+                }
+                addPadToPath(target, board, p, vp, bx, by, r)
+                pinsDrawn++
+            }
+            fillPaint.color = palette.pin.toArgb()
+            native.drawPath(pinPath, fillPaint)
+            fillPaint.color = palette.pinTestPad.toArgb()
+            native.drawPath(testPadPath, fillPaint)
+            // Ring colour follows the via's layer, so a top via and the bottom via
+            // it connects to are visibly two different things.
+            copperPaint.strokeWidth = 2f
+            if (!viaTopPath.isEmpty) {
+                copperPaint.color = palette.copperTop.toArgb()
+                native.drawPath(viaTopPath, copperPaint)
+            }
+            if (!viaBottomPath.isEmpty) {
+                copperPaint.color = palette.copperBottom.toArgb()
+                native.drawPath(viaBottomPath, copperPaint)
+            }
+
+            // Selected / highlighted pins. These used to be found by scanning every
+            // pin on the board, which is the same O(pinCount) cost the batch pass
+            // just paid. The CSR groups give the two sets directly.
+            if (selectedComponent >= 0) {
+                val range = board.compPinRange(selectedComponent)
+                for (k in range) {
+                    val p = board.compPinIndex[k]
+                    if (p == selectedPin) continue
+                    if (highlightNet >= 0 && board.pinNet[p] == highlightNet) continue
+                    drawPinMark(native, board, p, vp, palette, MARK_COMPONENT,
+                        visMinX, visMinY, visMaxX, visMaxY, showLabels)
+                }
+            }
+            if (highlightNet >= 0) {
+                val range = board.netPinRange(highlightNet)
+                for (k in range) {
+                    val p = board.netPinIndex[k]
+                    if (p == selectedPin) continue
+                    drawPinMark(native, board, p, vp, palette, MARK_NET,
+                        visMinX, visMinY, visMaxX, visMaxY, showLabels)
+                }
+            }
+            if (selectedPin >= 0) {
+                drawPinMark(native, board, selectedPin, vp, palette, MARK_SELECTED,
+                    visMinX, visMinY, visMaxX, visMaxY, showLabels)
+            }
+        }
+
+        // Part labels come last so pads and copper cannot sit on top of the text.
+        flushLabels(native, palette)
+
+        // --- ratsnest for the highlighted net ------------------------------
+        if (highlightNet >= 0) {
+            path.reset()
+            val range = board.netPinRange(highlightNet)
+            var first = true
+            for (k in range) {
+                val p = board.netPinIndex[k]
+                val bx = board.pinX[p]
+                val by = board.pinY[p]
+                if (first) {
+                    path.moveTo(vp.boardToScreenX(bx, by), vp.boardToScreenY(bx, by))
+                    first = false
+                } else {
+                    path.lineTo(vp.boardToScreenX(bx, by), vp.boardToScreenY(bx, by))
+                }
+            }
+            strokePaint.color = palette.netWeb.toArgb()
+            strokePaint.strokeWidth = 1f
+            native.drawPath(path, strokePaint)
+        }
+
+        val ms = (System.nanoTime() - startedAt) / 1_000_000L
+        if (ms > 60) {
+            val now = System.currentTimeMillis()
+            if (now - lastSlowFrameLog > 2000) {
+                lastSlowFrameLog = now
+                Log.d(
+                    TAG, "draw ${ms} ms ${if (compact) "compact" else "full"}: drew $segsDrawn/${board.outlineSegments.size / 4} segs, " +
+                        "$partsDrawn/$compHitCount parts in view (${board.componentCount} total), " +
+                        "$pinsDrawn/$pinHitCount pins in view (${board.pinCount} total), " +
+                        "$tracksDrawn/$tracksSeen tracks in view " +
+                        "(${board.copper?.trackCount ?: 0} total), " +
+                        "grid ${board.pinGrid.cellCount} cells " +
+                        "at scale ${vp.scale}, window ${visMinX.toInt()},${visMinY.toInt()} .. " +
+                        "${visMaxX.toInt()},${visMaxY.toInt()}"
+                )
+            }
+        }
+    }
+
+    /**
+     * Font size for a part label. Upstream draws part names at a fixed 10 px, which
+     * is unreadable on a phone, so the text scales with the part instead: the width
+     * term is the largest size whose glyphs still fit the box (`0.62` is the average
+     * glyph width as a fraction of the font size), the height term keeps the text
+     * inside the outline, and [MAX_LABEL_PX] stops it becoming a banner.
+     */
+    /**
+     * Draws the routed copper overlapping the visible window and returns the
+     * number of segments drawn.
+     *
+     * Two decisions carry this pass. Segments are batched by quantised screen
+     * width, because one [android.graphics.Path] carries one stroke width and a
+     * real board uses 26 different ones - without batching, a 300k-segment board
+     * is 300k draw calls. And any segment narrower than half a pixel on screen
+     * is skipped: at board level that removes most of the copper-pour outlines,
+     * which is both the honest picture and the cheapest one.
+     */
+    private fun drawCopper(
+        canvas: android.graphics.Canvas,
+        board: BoardModel,
+        copper: CopperModel,
+        vp: Viewport,
+        palette: BoardPalette,
+        highlightNet: Int,
+        showPours: Boolean,
+        visMinX: Float,
+        visMinY: Float,
+        visMaxX: Float,
+        visMaxY: Float,
+    ): Int {
+        for (cls in copperPaths.indices)
+            for (b in copperPaths[cls].indices)
+                copperPaths[cls][b].reset()
+
+        val hits = copper.trackGrid.query(visMinX, visMinY, visMaxX, visMaxY)
+        val hitCount = copper.trackGrid.queryCount
+        val x1 = copper.trackX1
+        val y1 = copper.trackY1
+        val x2 = copper.trackX2
+        val y2 = copper.trackY2
+        val width = copper.trackWidth
+        val trackLayer = copper.trackLayer
+        val flags = copper.trackFlags
+        val layerSide = copper.layerSide
+        val scale = vp.scale
+        val minW = copperWidths[0]
+        var drawn = 0
+        for (hit in 0 until hitCount) {
+            val t = hits[hit]
+            val isPour = (flags[t] and CopperModel.FLAG_TRACK_POUR) != 0
+            if (isPour && !showPours) continue
+            val bx1 = x1[t].toFloat()
+            val by1 = y1[t].toFloat()
+            val bx2 = x2[t].toFloat()
+            val by2 = y2[t].toFloat()
+            if ((bx1 < visMinX && bx2 < visMinX) || (bx1 > visMaxX && bx2 > visMaxX) ||
+                (by1 < visMinY && by2 < visMinY) || (by1 > visMaxY && by2 > visMaxY)
+            ) continue
+            val wpx = width[t] * scale
+            if (wpx < minW) continue
+            // 0 = top signal, 1 = top pour, 2 = bottom signal, 3 = bottom pour.
+            val cls = (if (layerSide[trackLayer[t]] == BoardModel.SIDE_BOTTOM) 2 else 0) +
+                (if (isPour) 1 else 0)
+            val p = copperPaths[cls][bucketFor(wpx)]
+            p.moveTo(vp.boardToScreenX(bx1, by1), vp.boardToScreenY(bx1, by1))
+            p.lineTo(vp.boardToScreenX(bx2, by2), vp.boardToScreenY(bx2, by2))
+            drawn++
+        }
+
+        copperPaint.color = palette.copperTop.toArgb()
+        for (cls in 0 until 4) {
+            copperPaint.color = when (cls) {
+                0 -> palette.copperTop.toArgb()
+                1 -> palette.pourTop.toArgb()
+                2 -> palette.copperBottom.toArgb()
+                else -> palette.pourBottom.toArgb()
+            }
+            for (b in copperWidths.indices) {
+                val p = copperPaths[cls][b]
+                if (p.isEmpty) continue
+                copperPaint.strokeWidth = copperWidths[b]
+                canvas.drawPath(p, copperPaint)
+            }
+        }
+
+        // The highlighted net's own traces, redrawn on top in one colour. This is
+        // the view a repairer wants: the net lifted out of the rest of the copper.
+        if (highlightNet in 0 until board.netCount) {
+            highlightPath.reset()
+            val range = copper.netTrackRange(highlightNet)
+            for (k in range) {
+                val t = copper.netTrackIndex[k]
+                val bx1 = x1[t].toFloat()
+                val by1 = y1[t].toFloat()
+                val bx2 = x2[t].toFloat()
+                val by2 = y2[t].toFloat()
+                if ((bx1 < visMinX && bx2 < visMinX) || (bx1 > visMaxX && bx2 > visMaxX) ||
+                    (by1 < visMinY && by2 < visMinY) || (by1 > visMaxY && by2 > visMaxY)
+                ) continue
+                highlightPath.moveTo(vp.boardToScreenX(bx1, by1), vp.boardToScreenY(bx1, by1))
+                highlightPath.lineTo(vp.boardToScreenX(bx2, by2), vp.boardToScreenY(bx2, by2))
+            }
+            if (!highlightPath.isEmpty) {
+                copperPaint.color = palette.netHighlight.toArgb()
+                copperPaint.strokeWidth = max(1.6f, 6f * scale)
+                canvas.drawPath(highlightPath, copperPaint)
+            }
+        }
+        return drawn
+    }
+
+    /** Index of the smallest batched stroke width that is at least [wpx]. */
+    private fun bucketFor(wpx: Float): Int {
+        var lo = 0
+        var hi = copperWidths.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (copperWidths[mid] >= wpx) hi = mid else lo = mid + 1
+        }
+        return lo
+    }
+
+    private fun labelSizeFor(label: String, wpx: Float, hpx: Float): Float {
+        val byWidth = (wpx - 4f) / (0.62f * label.length)
+        return min(MAX_LABEL_PX, max(MIN_LABEL_PX, min(hpx * 0.5f, byWidth)))
+    }
+
+    /**
+     * Queues a part label for drawing at the end of the frame. Labels are deferred
+     * because pads, vias and copper are painted after the part outlines and would
+     * otherwise cover the designator.
+     */
+    private fun queueLabel(text: String, x: Float, y: Float, size: Float, colour: Int, halo: Boolean) {
+        if (labelCount == labelTexts.size) {
+            val grown = labelCount * 2
+            labelTexts = labelTexts.copyOf(grown)
+            labelXs = labelXs.copyOf(grown)
+            labelYs = labelYs.copyOf(grown)
+            labelSizes = labelSizes.copyOf(grown)
+            labelColours = labelColours.copyOf(grown)
+            labelHalos = labelHalos.copyOf(grown)
+        }
+        labelTexts[labelCount] = text
+        labelXs[labelCount] = x
+        labelYs[labelCount] = y
+        labelSizes[labelCount] = size
+        labelColours[labelCount] = colour
+        labelHalos[labelCount] = halo
+        labelCount++
+    }
+
+    private fun flushLabels(canvas: android.graphics.Canvas, palette: BoardPalette) {
+        val right = canvas.width.toFloat()
+        for (i in 0 until labelCount) {
+            val text = labelTexts[i] ?: continue
+            textPaint.textSize = labelSizes[i]
+            // A part on the board edge centres its name on a point near the edge
+            // of the canvas, and half of it falls off screen. Sliding the text
+            // back inside is cheaper than losing the designator the user is
+            // looking for - at fit zoom that cut off J30, J20 and MEC3.
+            var x = labelXs[i]
+            val tw = textPaint.measureText(text)
+            if (x + tw > right) x = right - tw
+            if (x < 0f) x = 0f
+            if (labelHalos[i]) {
+                drawLabelWithHalo(canvas, text, x, labelYs[i], labelSizes[i],
+                    labelColours[i], palette.background)
+            } else {
+                textPaint.style = Paint.Style.FILL
+                textPaint.color = labelColours[i]
+                canvas.drawText(text, x, labelYs[i], textPaint)
+            }
+        }
+        labelCount = 0
+    }
+
+    /**
+     * Draws [label] with a dark outline behind the glyphs, so a label that spills
+     * over the part body stays legible. Assumes `textPaint.textSize` is already set.
+     */
+    private fun drawLabelWithHalo(
+        canvas: android.graphics.Canvas,
+        label: String,
+        x: Float,
+        y: Float,
+        size: Float,
+        colour: Int,
+        halo: Color,
+    ) {
+        textPaint.style = Paint.Style.FILL_AND_STROKE
+        textPaint.strokeWidth = size * 0.35f
+        textPaint.color = halo.copy(alpha = 0.85f).toArgb()
+        canvas.drawText(label, x, y, textPaint)
+        textPaint.style = Paint.Style.FILL
+        textPaint.color = colour
+        canvas.drawText(label, x, y, textPaint)
+    }
+
+    /**
+     * Draws one selected / highlighted pin, on its own rather than in the batched
+     * pad path. [mark] decides the styling; see MARK_*.
+     */
+    private fun drawPinMark(
+        canvas: android.graphics.Canvas,
+        board: BoardModel,
+        p: Int,
+        vp: Viewport,
+        palette: BoardPalette,
+        mark: Int,
+        visMinX: Float,
+        visMinY: Float,
+        visMaxX: Float,
+        visMaxY: Float,
+        showLabels: Boolean,
+    ) {
+        if (p < 0 || p >= board.pinCount) return
+        if (!sideMatches(board.pinSide(p), vp.side)) return
+
+        val bx = board.pinX[p]
+        val by = board.pinY[p]
+        if (bx < visMinX || bx > visMaxX || by < visMinY || by > visMaxY) return
+
+        val sx = vp.boardToScreenX(bx, by)
+        val sy = vp.boardToScreenY(bx, by)
+        var r = board.pinDiameter[p] * vp.scale
+
+        when (mark) {
+            MARK_SELECTED -> {
+                r = max(r, 3f)
+                fillPaint.color = palette.selectedPin.toArgb()
+                singlePadPath.reset()
+                addPadToPath(singlePadPath, board, p, vp, bx, by, r)
+                canvas.drawPath(singlePadPath, fillPaint)
+                strokePaint.color = palette.selectedPin.toArgb()
+                strokePaint.strokeWidth = 1.5f
+                canvas.drawCircle(sx, sy, r + 4f, strokePaint)
+            }
+            MARK_NET -> {
+                r = max(r, 3f)
+                fillPaint.color = palette.netHighlight.toArgb()
+                singlePadPath.reset()
+                addPadToPath(singlePadPath, board, p, vp, bx, by, r)
+                canvas.drawPath(singlePadPath, fillPaint)
+            }
+            else -> {
+                strokePaint.color = palette.selectedPart.toArgb()
+                strokePaint.strokeWidth = 1.4f
+                singlePadPath.reset()
+                addPadToPath(singlePadPath, board, p, vp, bx, by, max(r, 2f))
+                canvas.drawPath(singlePadPath, strokePaint)
+            }
+        }
+
+        if (showLabels) {
+            textPaint.textSize = PIN_LABEL_PX
+            val label = board.pinName(p)
+            val tw = textPaint.measureText(label)
+            drawLabelWithHalo(canvas, label, sx - tw / 2f, sy - r - 6f,
+                PIN_LABEL_PX, palette.pinText.toArgb(), palette.background)
+        }
+    }
+
+    /**
+     * Adds pin [p]'s pad to [path] in screen space. Round pads, and every pad
+     * from a format that stores only a diameter, go in as a circle. A pad whose
+     * real outline is elongated goes in as its four corners, pushed through the
+     * viewport like any other board geometry — so rotation and mirroring come out
+     * right without a canvas transform and without breaking the batch.
+     *
+     * That is the difference between a 1900 x 55 mil bracket tab and the 48 mm
+     * disc a circle would put in its place.
+     */
+    private fun addPadToPath(
+        path: android.graphics.Path,
+        board: BoardModel,
+        p: Int,
+        vp: Viewport,
+        bx: Float,
+        by: Float,
+        r: Float,
+    ) {
+        if (!board.pinPadRect(p)) {
+            path.addCircle(vp.boardToScreenX(bx, by), vp.boardToScreenY(bx, by), r,
+                android.graphics.Path.Direction.CW)
+            return
+        }
+        val hw = board.pinPadW[p] * 0.5f
+        val hh = board.pinPadH[p] * 0.5f
+        val rad = Math.toRadians(board.pinPadRot[p].toDouble())
+        val c = cos(rad).toFloat()
+        val s = sin(rad).toFloat()
+        // Half-axes of the pad in board space: the width axis, then the height
+        // axis at right angles to it.
+        val ux = c * hw
+        val uy = s * hw
+        val vx = -s * hh
+        val vy = c * hh
+        path.moveTo(vp.boardToScreenX(bx + ux + vx, by + uy + vy),
+            vp.boardToScreenY(bx + ux + vx, by + uy + vy))
+        path.lineTo(vp.boardToScreenX(bx + ux - vx, by + uy - vy),
+            vp.boardToScreenY(bx + ux - vx, by + uy - vy))
+        path.lineTo(vp.boardToScreenX(bx - ux - vx, by - uy - vy),
+            vp.boardToScreenY(bx - ux - vx, by - uy - vy))
+        path.lineTo(vp.boardToScreenX(bx - ux + vx, by - uy + vy),
+            vp.boardToScreenY(bx - ux + vx, by - uy + vy))
+        path.close()
+    }
+
+    /**
+     * Adds a part polygon to [path] in screen space; board coordinates must never
+     * reach the canvas. The path is not reset, so many polygons share one draw call.
+     */
+    private fun addPolygon(
+        path: android.graphics.Path,
+        poly: FloatArray,
+        base: Int,
+        count: Int,
+        vp: Viewport,
+    ) {
+        var bx = poly[base]
+        var by = poly[base + 1]
+        path.moveTo(vp.boardToScreenX(bx, by), vp.boardToScreenY(bx, by))
+        for (k in 1 until count) {
+            bx = poly[base + k * 2]
+            by = poly[base + k * 2 + 1]
+            path.lineTo(vp.boardToScreenX(bx, by), vp.boardToScreenY(bx, by))
+        }
+        path.close()
+    }
+
+    /**
+     * Adds packed x1,y1,x2,y2 board-space segments to [path], skipping off-screen
+     * ones. The grid narrows the candidates; the per-segment test is still needed
+     * because a cell that overlaps the window does not mean every segment in it
+     * does, and a long segment is stored in every cell it crosses.
+     */
+    private fun appendSegmentPairs(
+        path: android.graphics.Path,
+        seg: IntArray,
+        grid: SpatialGrid,
+        vp: Viewport,
+        visMinX: Float,
+        visMinY: Float,
+        visMaxX: Float,
+        visMaxY: Float,
+    ): Int {
+        val hits = grid.query(visMinX, visMinY, visMaxX, visMaxY)
+        val hitCount = grid.queryCount
+        var drawn = 0
+        for (hit in 0 until hitCount) {
+            val i = hits[hit] * 4
+            if (i + 3 >= seg.size) continue
+            val bx1 = seg[i].toFloat()
+            val by1 = seg[i + 1].toFloat()
+            val bx2 = seg[i + 2].toFloat()
+            val by2 = seg[i + 3].toFloat()
+            if ((bx1 < visMinX && bx2 < visMinX) || (bx1 > visMaxX && bx2 > visMaxX) ||
+                (by1 < visMinY && by2 < visMinY) || (by1 > visMaxY && by2 > visMaxY)
+            ) continue
+            path.moveTo(vp.boardToScreenX(bx1, by1), vp.boardToScreenY(bx1, by1))
+            path.lineTo(vp.boardToScreenX(bx2, by2), vp.boardToScreenY(bx2, by2))
+            drawn++
+        }
+        return drawn
+    }
+
+    /** Adds packed x,y board-space points as dots, skipping off-screen ones. */
+    private fun appendPoints(
+        path: android.graphics.Path,
+        pts: IntArray,
+        vp: Viewport,
+        visMinX: Float,
+        visMinY: Float,
+        visMaxX: Float,
+        visMaxY: Float,
+    ): Int {
+        var i = 0
+        var drawn = 0
+        while (i + 1 < pts.size) {
+            val bx = pts[i].toFloat()
+            val by = pts[i + 1].toFloat()
+            if (bx in visMinX..visMaxX && by in visMinY..visMaxY) {
+                path.addCircle(vp.boardToScreenX(bx, by), vp.boardToScreenY(bx, by), 1f,
+                    android.graphics.Path.Direction.CW)
+                drawn++
+            }
+            i += 2
+        }
+        return drawn
+    }
+
+    fun sideMatches(elementSide: Int, viewSide: Int): Boolean =
+        elementSide == BoardModel.SIDE_BOTH || elementSide == viewSide || viewSide == BoardModel.SIDE_BOTH
+
+    /**
+     * Nearest pin within [radiusPx] of the tap, else the component whose box
+     * contains the tap. Returns null when nothing is there.
+     */
+    fun hitTest(
+        board: BoardModel,
+        vp: Viewport,
+        sx: Float,
+        sy: Float,
+        radiusPx: Float = 18f,
+    ): HitResult? {
+        val b = FloatArray(2)
+        vp.screenToBoard(sx, sy, b)
+        val bx = b[0]
+        val by = b[1]
+        val radiusBoard = radiusPx / vp.scale
+
+        // Grid query around the tap. This runs on the UI thread for every tap, and
+        // the old linear sweep over every pin was the same cost as a full frame.
+        val pinGrid = board.pinGrid
+        val hits = pinGrid.query(bx - radiusBoard, by - radiusBoard, bx + radiusBoard, by + radiusBoard)
+        val radiusSq = radiusBoard * radiusBoard
+        var bestPin = -1
+        var bestDist = Float.MAX_VALUE
+        for (hit in 0 until pinGrid.queryCount) {
+            val p = hits[hit]
+            if (!sideMatches(board.pinSide(p), vp.side)) continue
+            val dx = board.pinX[p] - bx
+            val dy = board.pinY[p] - by
+            val dist = dx * dx + dy * dy
+            if (dist <= radiusSq && dist < bestDist) {
+                bestDist = dist
+                bestPin = p
+            }
+        }
+        if (bestPin >= 0) {
+            // A malformed file can leave a pin owned by a component that does not
+            // exist. Report the pin, but no component, rather than handing the UI
+            // an index that is out of range for the component tables.
+            val owner = board.pinComp[bestPin]
+            return HitResult(if (owner in 0 until board.componentCount) owner else -1, bestPin)
+        }
+
+        val compGrid = board.componentGrid
+        val compHits = compGrid.query(bx, by, bx, by)
+        for (hit in 0 until compGrid.queryCount) {
+            val c = compHits[hit]
+            if (board.compDummy(c)) continue
+            if (!sideMatches(board.compSide(c), vp.side)) continue
+            if (bx >= board.compMinX[c] && bx <= board.compMaxX[c] &&
+                by >= board.compMinY[c] && by <= board.compMaxY[c]
+            ) {
+                val pin = firstPinOf(board, c)
+                return HitResult(c, pin)
+            }
+        }
+        return null
+    }
+
+    private fun firstPinOf(board: BoardModel, component: Int): Int {
+        val range = board.compPinRange(component)
+        return if (range.isEmpty()) -1 else board.compPinIndex[range.first]
+    }
+
+    /**
+     * First pin of [component], or -1. Prefer this over [pinsOf] when only one
+     * pin is needed: pinsOf copies the whole group, which for a large component
+     * is a large allocation on the UI thread.
+     */
+    fun firstPinOfComponent(board: BoardModel, component: Int): Int = firstPinOf(board, component)
+
+    /** First pin of [net], or -1. See [firstPinOfComponent]. */
+    fun firstPinOfNet(board: BoardModel, net: Int): Int {
+        val range = board.netPinRange(net)
+        return if (range.isEmpty()) -1 else board.netPinIndex[range.first]
+    }
+
+    /** Pins belonging to [component]. */
+    fun pinsOf(board: BoardModel, component: Int): IntArray {
+        val range = board.compPinRange(component)
+        return board.compPinIndex.copyOfRange(range.first, range.last + 1)
+    }
+
+    /** Pins belonging to [net]. */
+    fun pinsOfNet(board: BoardModel, net: Int): IntArray {
+        val range = board.netPinRange(net)
+        return board.netPinIndex.copyOfRange(range.first, range.last + 1)
+    }
+}

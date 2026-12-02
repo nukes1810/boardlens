@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:largeHeap="true"
+        android:theme="@style/Theme.CopperTrace">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Board files opened from a file manager or another app:
+                 .brd/.ftd/.fzd (PowerPCB boardview) and .cad/.gcn (GenCAD).
+                 android:host="*" is required: IntentFilter only evaluates pathPattern
+                 when an authority is present, otherwise this filter would match every file. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.brd" />
+                <data android:pathPattern=".*\\.BRD" />
+                <data android:pathPattern=".*\\.ftd" />
+                <data android:pathPattern=".*\\.FTD" />
+                <data android:pathPattern=".*\\.fzd" />
+                <data android:pathPattern=".*\\.FZD" />
+                <data android:pathPattern=".*\\.cad" />
+                <data android:pathPattern=".*\\.CAD" />
+                <data android:pathPattern=".*\\.gcn" />
+                <data android:pathPattern=".*\\.GCN" />
+            </intent-filter>
+        </activity>
+
+    </application>
+
+</manifest>
