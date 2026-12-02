@@ -444,22 +444,31 @@ private class BoardSelection {
 }
 
 private fun fit(viewport: Viewport, board: BoardModel, revision: MutableIntState) {
+    // Frame the board's own edge, not the model box: the model box also covers
+    // pins and copper that a bad footprint throws off the card, and on
+    // MS-V388 REV 5.0 that is a 92 mm bracket tab 36 mm past the edge, which
+    // pushes the card off centre. A file with no usable outline falls back to the
+    // model box inside BoardModel.edgeBox; a file whose outline is clearly only a
+    // fragment of the design is ignored here so fit cannot zoom into a corner.
+    val edge = board.edgeBox
+    val modelW = (board.maxX - board.minX).toFloat()
+    val modelH = (board.maxY - board.minY).toFloat()
+    val useEdge = edge[2] > edge[0] && edge[3] > edge[1] &&
+        edge[2] - edge[0] >= modelW * 0.6f && edge[3] - edge[1] >= modelH * 0.6f
+    val x0 = if (useEdge) edge[0] else board.minX.toFloat()
+    val y0 = if (useEdge) edge[1] else board.minY.toFloat()
+    val x1 = if (useEdge) edge[2] else board.maxX.toFloat()
+    val y1 = if (useEdge) edge[3] else board.maxY.toFloat()
+
     // The bounding box is pins + outline + copper, but pads hang off their pins
     // and part names hang off their boxes, so fitting the raw box puts the edge
     // parts flush against the canvas with their labels cut off. The largest pad
     // reach would shrink a board like a GPU by a third, so take it only up to a
     // few percent of the board size: enough for labels and normal pads, and the
     // rare bracket tab is allowed to hang over.
-    val span = maxOf(
-        (board.maxX - board.minX).toFloat(),
-        (board.maxY - board.minY).toFloat(),
-    )
+    val span = maxOf(x1 - x0, y1 - y0)
     val margin = minOf(board.maxPadReach, span * 0.04f)
-    viewport.fit(
-        board.minX.toFloat(), board.minY.toFloat(),
-        board.maxX.toFloat(), board.maxY.toFloat(),
-        margin = margin,
-    )
+    viewport.fit(x0, y0, x1, y1, margin = margin)
     viewport.rememberFitScale()
     revision.intValue++
 }

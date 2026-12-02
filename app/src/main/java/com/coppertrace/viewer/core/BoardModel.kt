@@ -146,6 +146,34 @@ class BoardModel(
         best
     }
 
+    /**
+     * Box of the board's own boundary: `minX,minY,maxX,maxY` in board units, taken
+     * from the edge segments only. It is not the same as the model box, because the
+     * model box also covers pins and copper that a bad footprint throws off the card
+     * - MS-V388 REV 5.0 has a 10 x 92 mm bracket tab on GND whose far end sits 36 mm
+     * outside the edge the file itself draws. Framing and clipping use this box;
+     * degenerate files (no edge segments) fall back to the model box.
+     */
+    val edgeBox: FloatArray by lazy {
+        var x0 = Float.MAX_VALUE
+        var y0 = Float.MAX_VALUE
+        var x1 = -Float.MAX_VALUE
+        var y1 = -Float.MAX_VALUE
+        for (i in 0 until outlineEdgeCount) {
+            val o = i * 4
+            if (o + 3 >= outlineSegments.size) break
+            x0 = minOf(x0, minOf(outlineSegments[o].toFloat(), outlineSegments[o + 2].toFloat()))
+            x1 = maxOf(x1, maxOf(outlineSegments[o].toFloat(), outlineSegments[o + 2].toFloat()))
+            y0 = minOf(y0, minOf(outlineSegments[o + 1].toFloat(), outlineSegments[o + 3].toFloat()))
+            y1 = maxOf(y1, maxOf(outlineSegments[o + 1].toFloat(), outlineSegments[o + 3].toFloat()))
+        }
+        if (x1 < x0 || y1 < y0) {
+            floatArrayOf(minX.toFloat(), minY.toFloat(), maxX.toFloat(), maxY.toFloat())
+        } else {
+            floatArrayOf(x0, y0, x1, y1)
+        }
+    }
+
     fun netGround(i: Int) = netFlags[i] and FLAG_NET_GROUND != 0
     fun netSide(i: Int) = (netFlags[i] ushr COMP_SIDE_SHIFT) and 0x3
 

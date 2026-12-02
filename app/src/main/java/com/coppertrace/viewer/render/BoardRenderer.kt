@@ -51,6 +51,15 @@ data class BoardPalette(
      */
     val viaTop: Color,
     val viaBottom: Color,
+    /**
+     * Pads that belong to a scattered mechanical group: mounting holes, bracket
+     * tabs, shield contacts. They are real geometry, but they are not solderable
+     * pads and they are often enormous - one board in the corpus has a 10 x 92 mm
+     * bracket tab on GND that reads as a black slab. They get their own colour and
+     * are drawn as outlines rather than filled, so they read as the mechanical
+     * feature they are.
+     */
+    val mechanicalPad: Color,
     /** Copper-pour and keepout outlines: real geometry, but background detail. */
     val pourTop: Color,
     val pourBottom: Color,
@@ -84,6 +93,7 @@ data class BoardPalette(
             copperBottom = Color(0xFF3C7FD2),
             viaTop = Color(0xFFD2603C),
             viaBottom = Color(0xFF3C7FD2),
+            mechanicalPad = Color(0xFF6E8290),
             pourTop = Color(0x40D2603C),
             pourBottom = Color(0x403C7FD2),
             measureLine = Color(0xFFFF4FA8),
@@ -137,6 +147,7 @@ data class BoardPalette(
             copperBottom = Color(0x663C6FC2),
             viaTop = Color(0x59C2603C),
             viaBottom = Color(0x593C6FC2),
+            mechanicalPad = Color(0xFF8992A0),
             pourTop = Color(0x2EC2603C),
             pourBottom = Color(0x2E3C6FC2),
             measureLine = Color(0xFFB3126B),
@@ -227,6 +238,9 @@ object BoardRenderer {
     private val partStrokePath = android.graphics.Path()
     private val pinPath = android.graphics.Path()
     private val testPadPath = android.graphics.Path()
+
+    /** Pads of scattered mechanical groups: drawn as outlines, never filled. */
+    private val mechPadPath = android.graphics.Path()
 
     /** Scratch path for the one-off pad draws (selected pin, highlighted net). */
     private val singlePadPath = android.graphics.Path()
@@ -476,6 +490,7 @@ object BoardRenderer {
             testPadPath.reset()
             viaTopPath.reset()
             viaBottomPath.reset()
+            mechPadPath.reset()
             for (hit in 0 until pinHitCount) {
                 val p = pinHits[hit]
                 if (!sideMatches(board.pinSide(p), vp.side)) continue
@@ -500,6 +515,7 @@ object BoardRenderer {
                             viaBottomPath else viaTopPath
                     }
                     board.pinFromDummyComponent(p) -> testPadPath
+                    isMechanicalPin(board, p) -> mechPadPath
                     else -> pinPath
                 }
                 addPadToPath(target, board, p, vp, bx, by, r)
@@ -523,6 +539,45 @@ object BoardRenderer {
                     copperPaint.color = palette.viaBottom.toArgb()
                     native.drawPath(viaBottomPath, copperPaint)
                 }
+            }
+
+            // Mechanical pads are stroked, not filled, and clipped to the board's
+            // own drawn edge. Both halves matter: the 10 x 92 mm bracket tab on
+            // MS-V388 REV 5.0 is real geometry on GND, but filled it is a black
+            // slab over a third of the card, and unclipped it runs 36 mm past the
+            // edge the file itself draws. Outlined and clipped, it reads as the
+            // mechanical feature it is without dominating the picture.
+            //
+            // Only mechanical pads are clipped. The corpus says they are the only
+            // geometry that reaches far outside the drawn edge: elsewhere the
+            // off-edge items are pads that overhang the edge by a fraction of a
+            // millimetre, and on MS-V389 REV 6.2 the 164 PCIe card-edge fingers of
+            // CN5001 sit 0.25 mm below it because that file's outline stops short.
+            // Clipping those would delete real design geometry.
+            if (!mechPadPath.isEmpty) {
+                val edge = board.edgeBox
+                val left = min(
+                    vp.boardToScreenX(edge[0], edge[1]),
+                    vp.boardToScreenX(edge[2], edge[3]),
+                )
+                val right = max(
+                    vp.boardToScreenX(edge[0], edge[1]),
+                    vp.boardToScreenX(edge[2], edge[3]),
+                )
+                val top = min(
+                    vp.boardToScreenY(edge[0], edge[1]),
+                    vp.boardToScreenY(edge[2], edge[3]),
+                )
+                val bottom = max(
+                    vp.boardToScreenY(edge[0], edge[1]),
+                    vp.boardToScreenY(edge[2], edge[3]),
+                )
+                native.save()
+                native.clipRect(left, top, right, bottom)
+                strokePaint.color = palette.mechanicalPad.toArgb()
+                strokePaint.strokeWidth = 1.1f
+                native.drawPath(mechPadPath, strokePaint)
+                native.restore()
             }
 
             // Selected / highlighted pins. These used to be found by scanning every
@@ -857,6 +912,16 @@ object BoardRenderer {
             drawLabelWithHalo(canvas, label, sx - tw / 2f, sy - r - 6f,
                 PIN_LABEL_PX, palette.pinText.toArgb(), palette.background)
         }
+    }
+
+    /**
+     * True when pin [p] belongs to a part flagged as a scattered mechanical group.
+     * The owner is -1 for a pin no component claims, and [BoardModel.compScattered]
+     * indexes its flag array directly, so the guard is load-bearing.
+     */
+    private fun isMechanicalPin(board: BoardModel, p: Int): Boolean {
+        val owner = board.pinComp[p]
+        return owner >= 0 && board.compScattered(owner)
     }
 
     /**

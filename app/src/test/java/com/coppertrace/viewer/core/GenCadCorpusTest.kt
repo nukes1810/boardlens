@@ -85,6 +85,10 @@ class GenCadCorpusTest {
             // to be a body. The mechanical groups are flagged instead, so a board
             // that reports one here means the flag stopped working.
             checkNoGiantPartOutlines(board)?.let { problems += it }
+            // Pads of real components have to sit on the board. The renderer clips
+            // mechanical groups to the board edge, and that is only safe while
+            // nothing real hangs outside it.
+            checkRealPadsStayOnTheBoard(board)?.let { problems += it }
             if (problems.isNotEmpty()) {
                 failures++
                 println("  !! ${f.name}: ${problems.joinToString(", ")}")
@@ -201,6 +205,43 @@ class GenCadCorpusTest {
                     java.util.Locale.US, 100.0 * area / boardArea
                 )
             }
+        }
+        return null
+    }
+
+    /**
+     * Null when every pad that belongs to a real component sits on the board. "On
+     * the board" means inside the box of the edge the file itself draws, with 2 mm
+     * of slack: card-edge fingers legitimately touch the edge, and on MS-V389 REV
+     * 6.2 the 164 PCIe fingers of CN5001 sit 0.25 mm below the outline because that
+     * file draws its edge short. Anything far outside belongs to a scattered
+     * mechanical group - a bracket tab - which the renderer clips rather than
+     * deletes, and this is the check that keeps that clipping honest.
+     */
+    private fun checkRealPadsStayOnTheBoard(b: BoardModel): String? {
+        val e = b.edgeBox
+        if (e[2] <= e[0] || e[3] <= e[1]) return null
+        var worst = 0f
+        var worstPin = -1
+        for (p in 0 until b.pinCount) {
+            val c = b.pinComp[p]
+            if (c >= 0 && b.compScattered(c)) continue
+            val over = maxOf(
+                e[0] - b.pinX[p],
+                b.pinX[p] - e[2],
+                e[1] - b.pinY[p],
+                b.pinY[p] - e[3],
+            )
+            if (over > worst) {
+                worst = over
+                worstPin = p
+            }
+        }
+        if (worst > 2.0 / b.unitsPerMm) {
+            val c = b.pinComp[worstPin]
+            return "${if (c >= 0) b.compName(c) else "pin $worstPin"} is %.1f mm off the board edge".format(
+                java.util.Locale.US, worst * b.unitsPerMm
+            )
         }
         return null
     }

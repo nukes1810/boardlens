@@ -4,6 +4,7 @@ import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Font
 import java.awt.RenderingHints
+import java.awt.geom.Rectangle2D
 import java.awt.image.BufferedImage
 import java.io.File
 import java.util.Locale
@@ -12,6 +13,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
@@ -48,6 +50,7 @@ class RenderProbeTest {
     private var copperBottom = Color(0xFF3C7FD2.toInt())
     private var viaTop = Color(0xFFD2603C.toInt())
     private var viaBottom = Color(0xFF3C7FD2.toInt())
+    private var mechC = Color(0x6E8290)
     private var pourTop = Color(0xD2, 0x60, 0x3C, 0x40)
     private var pourBottom = Color(0x3C, 0x7F, 0xD2, 0x40)
 
@@ -66,6 +69,7 @@ class RenderProbeTest {
         pourBottom = Color(0x3C, 0x7F, 0xD2, 0x2E)
         viaTop = Color(0xC2, 0x60, 0x3C, 0x73)
         viaBottom = Color(0x3C, 0x6F, 0xD2, 0x73)
+        mechC = Color(0x8992A0)
     }
 
     @Test
@@ -192,6 +196,8 @@ class RenderProbeTest {
                     g.drawOval((px - r).toInt(), (py - r).toInt(), (2 * r).toInt(), (2 * r).toInt())
                     continue
                 }
+                val owner = b.pinComp[p]
+                if (owner >= 0 && b.compScattered(owner)) continue
                 g.color = pinC
                 if (b.pinPadRect(p)) {
                     val rw = max(1f, b.pinPadW[p] * vp.scale)
@@ -201,6 +207,36 @@ class RenderProbeTest {
                     g.fillOval((px - r).toInt(), (py - r).toInt(), (2 * r).toInt(), (2 * r).toInt())
                 }
             }
+
+            // Mechanical group pads: stroked, and clipped to the board's own drawn
+            // edge, as BoardRenderer does.
+            g.color = mechC
+            g.stroke = BasicStroke(1.1f)
+            val clip = g.clip
+            val eb = b.edgeBox
+            g.clip = Rectangle2D.Float(
+                min(vp.sx(eb[0]), vp.sx(eb[2])),
+                min(vp.sy(eb[1]), vp.sy(eb[3])),
+                abs(vp.sx(eb[2]) - vp.sx(eb[0])),
+                abs(vp.sy(eb[3]) - vp.sy(eb[1])),
+            )
+            for (p in 0 until b.pinCount) {
+                val owner = b.pinComp[p]
+                if (owner < 0 || !b.compScattered(owner)) continue
+                if (b.pinVia(p)) continue
+                val px = vp.sx(b.pinX[p])
+                val py = vp.sy(b.pinY[p])
+                if (px < -20 || py < -20 || px > vp.w + 20 || py > vp.h + 20) continue
+                val r = max(1.2f, b.pinDiameter[p] * vp.scale)
+                if (b.pinPadRect(p)) {
+                    val rw = max(1f, b.pinPadW[p] * vp.scale)
+                    val rh = max(1f, b.pinPadH[p] * vp.scale)
+                    g.drawRect((px - rw / 2).toInt(), (py - rh / 2).toInt(), rw.toInt(), rh.toInt())
+                } else {
+                    g.drawOval((px - r).toInt(), (py - r).toInt(), (2 * r).toInt(), (2 * r).toInt())
+                }
+            }
+            g.clip = clip
         }
 
         /** Part polygons exactly as BoardRenderer picks them: hull if there is one. */
@@ -275,6 +311,64 @@ class RenderProbeTest {
         useLightPalette()
         canvas(pw, ph).let { (img, g) -> drawAll(fitVp, g, labels = true); g.dispose(); save(img, "light") }
         canvas(pw, ph).let { (img, g) -> drawAll(zoom, g, labels = true); g.dispose(); save(img, "lightzoom") }
+
+        // --- the app's Fit as it now works: framed on the board's own edge, so a
+        // footprint that hangs off the card cannot push the board off centre.
+        val eb = b.edgeBox
+        val ew = eb[2] - eb[0]
+        val eh = eb[3] - eb[1]
+        if (ew > 0f && eh > 0f && ew >= bw * 0.6f && eh >= bh * 0.6f) {
+            val espan = max(ew, eh)
+            val emargin = min(b.maxPadReach, espan * 0.04f)
+            val efit = min(
+                (pw - 48f) / (ew + 2f * emargin),
+                (ph - 48f) / (eh + 2f * emargin),
+            )
+            val cx = (eb[0] + eb[2]) / 2f
+            val cy = (eb[1] + eb[3]) / 2f
+            val edgeVp = View(
+                pw, ph, efit, b,
+                originX = cx - pw / (2f * efit),
+                originY = cy - ph / (2f * efit),
+            )
+            var img: BufferedImage? = null
+            canvas(pw, ph).let { (i, g) -> drawAll(edgeVp, g, labels = true); g.dispose(); img = i; save(i, "lightfit") }
+
+            // The clip is the part that could go silently wrong, so it is checked on
+            // the pixels: no mechanical-pad stroke may land outside the board's own
+            // edge. The bracket tab is 36 mm past that edge, so an unclipped render
+            // puts thousands of its pixels out there. The box is widened by two
+            // pixels because a 1.1 px stroke centred on the edge bleeds a hair past
+            // it, which is the drawing, not the clip.
+            img?.let { image ->
+                val want = mechC.rgb
+                val wr = (want shr 16) and 0xFF
+                val wg = (want shr 8) and 0xFF
+                val wb = want and 0xFF
+                val left = min(edgeVp.sx(eb[0]), edgeVp.sx(eb[2])).toInt() - 2
+                val right = max(edgeVp.sx(eb[0]), edgeVp.sx(eb[2])).toInt() + 2
+                val top = min(edgeVp.sy(eb[1]), edgeVp.sy(eb[3])).toInt() - 2
+                val bottom = max(edgeVp.sy(eb[1]), edgeVp.sy(eb[3])).toInt() + 2
+                var inside = 0
+                var outside = 0
+                for (y in 0 until image.height) {
+                    for (x in 0 until image.width) {
+                        val argb = image.getRGB(x, y)
+                        if (abs(((argb shr 16) and 0xFF) - wr) > 12 ||
+                            abs(((argb shr 8) and 0xFF) - wg) > 12 ||
+                            abs((argb and 0xFF) - wb) > 12
+                        ) continue
+                        if (x in left..right && y in top..bottom) inside++ else outside++
+                    }
+                }
+                println("mechanical pad pixels: $inside inside the edge, $outside outside")
+                assertEquals(
+                    "mechanical geometry is drawn outside the board edge",
+                    0,
+                    outside,
+                )
+            }
+        }
 
         // --- one layer at a time, exaggerated, for diagnosis -----------------
         val w = 1400
