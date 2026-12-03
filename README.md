@@ -9,6 +9,20 @@ The copper is the reason the app exists. A boardview that shows you where a
 track actually runs answers "which pad is C16's left pin" and "where does this
 net go" without a schematic.
 
+## Download
+
+The latest APK is on the [releases page](https://github.com/nukes1810/boardlens/releases/latest) —
+direct link: [app-release.apk](https://github.com/nukes1810/boardlens/releases/download/v1.0.0/app-release.apk).
+Download it on your phone, open it, and allow installing from unknown sources
+when Android asks. Requires Android 8.0 or newer, on arm64 or x86_64.
+
+The release APK is signed with the same upload key the Play Store build uses,
+so installing BoardLens from Play later updates this install rather than
+conflicting with it. A Play Store listing is on the way; until then this APK
+is the official build. If the app earns its keep on your bench, a Play
+purchase or a [sponsorship](https://github.com/sponsors/nukes1810) is how to
+say so.
+
 ## What it does
 
 - **GenCAD `.cad`** — read by a Kotlin parser written for this app
