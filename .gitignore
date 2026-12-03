@@ -22,3 +22,7 @@ local.properties
 # themselves are not part of the project.
 /samples/*.cad
 /samples/*.brd
+
+# Play listing assets: screenshots show the demo board's layout, and the
+# AAB/keystore material never belongs in a repository.
+/play-listing/

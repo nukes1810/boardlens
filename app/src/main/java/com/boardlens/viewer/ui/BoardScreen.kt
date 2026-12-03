@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -80,6 +81,8 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
     // nobody wants to re-tune the view every time a board opens.
     val context = LocalContext.current
     val settings = remember(context) { ViewSettings(context) }
+    val uriHandler = LocalUriHandler.current
+    val donateUrl = stringResource(R.string.donate_url)
     var lightCanvas by remember { mutableStateOf(settings.lightCanvas) }
     val palette = if (lightCanvas) BoardPalette.Light else BoardPalette.Dark
 
@@ -104,6 +107,7 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
     var showPartsSheet by remember { mutableStateOf(false) }
     var showLicences by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showTutorial by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -230,10 +234,24 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text(stringResource(R.string.how_to_use)) },
+                                onClick = {
+                                    showMenu = false
+                                    showTutorial = true
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.about)) },
                                 onClick = {
                                     showMenu = false
                                     showAbout = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.donate)) },
+                                onClick = {
+                                    showMenu = false
+                                    uriHandler.openUri(donateUrl)
                                 },
                             )
                             DropdownMenuItem(
@@ -585,6 +603,10 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
 
         if (showAbout) {
             AboutSheet(onDismiss = { showAbout = false })
+        }
+
+        if (showTutorial) {
+            TutorialSheet(onDismiss = { showTutorial = false })
         }
     }
 }

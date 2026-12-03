@@ -73,6 +73,26 @@
     <string name="units_mils">Mils</string>
     <string name="setting_keep_screen_on">Keep screen on</string>
 
+    <string name="how_to_use">How to use</string>
+    <string name="donate">Donate</string>
+    <!-- Enable GitHub Sponsors for nukes1810 and this link goes live; swap for
+         any other donation URL if preferred. -->
+    <string name="donate_url" translatable="false">https://github.com/sponsors/nukes1810</string>
+
+    <string name="tutorial_title">How to use BoardLens</string>
+    <string name="tutorial_move_title">Getting around</string>
+    <string name="tutorial_move">Pinch with two fingers to zoom. Drag one finger to pan. Double-tap the board to fit it to the screen again. The zoom percentage sits under the board.</string>
+    <string name="tutorial_controls_title">The buttons on the right</string>
+    <string name="tutorial_controls">Top to bottom: Fit (frame the whole board), Measure (see below), Zoom in, Zoom out, Rotate 90°, Mirror (flip left-right), Side (switch between both sides, top only, bottom only), and the theme button (dark copper canvas or light schematic canvas).</string>
+    <string name="tutorial_chips_title">The layer switches along the bottom</string>
+    <string name="tutorial_chips">Pins, Copper, Pours and Labels toggle whole layers — turn Copper off to see just the parts, or Pours off to clear the ground-plane fills and follow a single track. The Net chip changes how a highlighted net is drawn: its copper traces, the straight lines between its pads, or both.</string>
+    <string name="tutorial_tap_title">Tapping the board</string>
+    <string name="tutorial_tap">Tap a part to open its card: name, footprint, side and its pins with their nets. When your fingertip covers several pads at once, numbered rings appear on the board and a card lists them — tap the row for the pad you meant. Tapping a pin highlights its whole net; tap the Net chip to change how it is drawn.</string>
+    <string name="tutorial_search_title">Finding a part in 3,800</string>
+    <string name="tutorial_search">The magnifier at the top opens the parts and nets sheet. Type a designator (C624) or a net name (GND) and tap a row to jump straight to it on the board.</string>
+    <string name="tutorial_measure_title">Measuring</string>
+    <string name="tutorial_measure">Tap Measure, then tap two points. The ends snap to pad edges and drill centres when you are close. The card gives distance, ΔX/ΔY, angle and the gap between pad edges — millimetres or mils, switchable in Settings. Tap Clear to start a new pair; tap Measure again to leave the mode.</string>
+
     <!-- About. author_name and github_url are the two lines to edit when the
          project gets its public home; everything else reads from them. -->
     <string name="author_name" translatable="false">nukes1810</string>

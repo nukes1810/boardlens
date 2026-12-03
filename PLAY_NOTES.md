@@ -43,7 +43,8 @@ ON THE BOARD
 
 SETTINGS THAT STICK
 Canvas theme, part-label size, measurement units and keep-screen-on are saved
-and applied the moment you change them.
+and applied the moment you change them. New to boardviews? The menu has a
+"How to use" sheet that walks through every gesture and control.
 
 PRIVACY
 No account, no ads, no analytics, no internet permission. Files are processed
