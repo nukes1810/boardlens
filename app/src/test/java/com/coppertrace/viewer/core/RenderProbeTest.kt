@@ -305,7 +305,6 @@ class RenderProbeTest {
                     val size = min(28f, max(6f, min(hpx * 0.5f, wpx / max(1f, label.length * 0.58f))))
                     if (size >= 7f && wpx > 4f) {
                         g.font = Font("SansSerif", Font.PLAIN, size.toInt())
-                        g.color = partText
                         val tw = g.fontMetrics.stringWidth(label)
                         val lx = vp.sx(b.compLabelX(c)) - tw / 2f
                         val ly = vp.sy(b.compLabelY(c)) + size / 3f
@@ -317,11 +316,14 @@ class RenderProbeTest {
                             vp.originY + (vp.h - ly + size) / vp.scale,
                             "label ${b.compName(c)} size=${size.toInt()}",
                         )
-                        g.drawString(
-                            label,
-                            lx,
-                            ly,
-                        )
+                        // Same band of background behind the glyphs the app draws
+                        // (BoardRenderer.drawLabelWithHalo): a designator sits on
+                        // its own pads, and pads are the same colour as the text.
+                        g.color = bg
+                        val halo = max(1, (size * 0.18f).toInt())
+                        for (dx in -halo..halo) for (dy in -halo..halo) g.drawString(label, lx + dx, ly + dy)
+                        g.color = partText
+                        g.drawString(label, lx, ly)
                     }
                 }
             }

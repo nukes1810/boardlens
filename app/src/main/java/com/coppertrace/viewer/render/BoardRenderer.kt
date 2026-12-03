@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.toArgb
 import com.coppertrace.viewer.core.BoardModel
 import com.coppertrace.viewer.core.CopperModel
 import com.coppertrace.viewer.core.MeasurePoint
+import com.coppertrace.viewer.core.NetDisplay
 import com.coppertrace.viewer.core.PadSnap
 import com.coppertrace.viewer.core.SpatialGrid
 import kotlin.math.cos
@@ -88,7 +89,14 @@ data class BoardPalette(
             selectedPart = Color(0xFF35C2FF),
             selectedPin = Color(0xFFFFD54F),
             netHighlight = Color(0xFFFFC107),
-            netWeb = Color(0x59FFC107),
+            /**
+             * Ratsnest lines between the pads of the highlighted net. Kept a
+             * different hue from the traces so both can be on at once and you can
+             * still tell the copper from the logical connection, and at full
+             * opacity because a band of the background is laid under it - see the
+             * draw site, which uses the same trick as the part labels.
+             */
+            netWeb = Color(0xF2FFFFFF),
             copperTop = Color(0xFFD2603C),
             copperBottom = Color(0xFF3C7FD2),
             viaTop = Color(0xFFD2603C),
@@ -135,7 +143,7 @@ data class BoardPalette(
             selectedPart = Color(0xFF0A84C4),
             selectedPin = Color(0xFFB26B00),
             netHighlight = Color(0xFFD1221F),
-            netWeb = Color(0x59D1221F),
+            netWeb = Color(0xFF144E8E),
             /**
              * Copper at roughly half strength. At fit zoom a dense board has more
              * than three hundred thousand segments in view, and at full opacity
@@ -177,6 +185,14 @@ object BoardRenderer {
      * once they are big enough to be the thing the user is looking at.
      */
     private const val MIN_VIA_PX = 1.6f
+
+    /**
+     * Ratsnest line width, in screen pixels. It stays a hairline at every zoom:
+     * the lines show which pads belong together, and they must never become the
+     * loudest thing on the board. The background-coloured band under the line is
+     * this plus 2.4f, which is what keeps the hairline visible over copper.
+     */
+    private const val WEB_STROKE_PX = 1.6f
 
     // Styling for drawPinMark.
     private const val MARK_SELECTED = 0
@@ -253,7 +269,6 @@ object BoardRenderer {
     private var labelYs = FloatArray(1024)
     private var labelSizes = FloatArray(1024)
     private var labelColours = IntArray(1024)
-    private var labelHalos = BooleanArray(1024)
 
     /**
      * Draws one frame. [compact] drops the expensive extras (part fills and text
@@ -283,6 +298,13 @@ object BoardRenderer {
          * anyone tracing one net actually wants to see.
          */
         showPours: Boolean = true,
+        /**
+         * How a highlighted net is drawn; see [NetDisplay]. Independent of
+         * [showCopper] on purpose: hiding the copper layer and then picking a net
+         * is how you read one net on a dense board, and the net you asked for has
+         * to survive that.
+         */
+        netDisplay: Int = NetDisplay.BOTH,
         compact: Boolean = false,
     ) {
         val canvas = scope.drawContext.canvas
@@ -357,10 +379,21 @@ object BoardRenderer {
         if (showCopper) {
             val copper = board.copper
             if (copper != null) {
-                tracksDrawn = drawCopper(native, board, copper, vp, palette, highlightNet, showPours,
+                tracksDrawn = drawCopper(native, copper, vp, palette, showPours,
                     visMinX, visMinY, visMaxX, visMaxY)
                 tracksSeen = copper.trackGrid.queryCount
             }
+        }
+
+        // The highlighted net's own traces, drawn over the rest of the copper but
+        // still under the part bodies, so the picture keeps the look it has: the
+        // net lifted out of the routing, and a GPU still reading as one square.
+        // This sits outside the showCopper branch on purpose - hiding the copper
+        // layer and then picking a net is a normal way to read a dense board, and
+        // the net that was asked for should still be there.
+        if (netDisplay and NetDisplay.TRACES != 0) {
+            drawNetTraces(native, board, vp, palette, highlightNet, showPours,
+                visMinX, visMinY, visMaxX, visMaxY)
         }
 
         // --- component outlines ------------------------------------------
@@ -411,7 +444,6 @@ object BoardRenderer {
                     textPaint.textSize = labelSize
                     var tw = textPaint.measureText(label)
                     var fits = tw + 2f < wpx && labelSize + 2f < hpx
-                    var spill = false
                     if (!fits && wpx >= SPILL_LABEL_MIN_W_PX && hpx >= SPILL_LABEL_MIN_H_PX) {
                         // Part too small to hold its own text but big enough on screen
                         // that a fixed-size label will not collide with its neighbours:
@@ -420,7 +452,6 @@ object BoardRenderer {
                         textPaint.textSize = labelSize
                         tw = textPaint.measureText(label)
                         fits = true
-                        spill = true
                     }
                     if (fits) {
                         val cx = vp.boardToScreenX(board.compLabelX(c), board.compLabelY(c))
@@ -428,7 +459,6 @@ object BoardRenderer {
                         queueLabel(
                             label, cx - tw / 2f, cy + labelSize / 3f, labelSize,
                             (if (c == selectedComponent) palette.selectedPart else palette.partText).toArgb(),
-                            spill,
                         )
                     }
                 }
@@ -469,7 +499,7 @@ object BoardRenderer {
                     )
                     val tx = cx - tw / 2f
                     val ty = cy + labelSize / 3f
-                    queueLabel(label, tx, ty, labelSize, palette.selectedPart.toArgb(), true)
+                    queueLabel(label, tx, ty, labelSize, palette.selectedPart.toArgb())
                 }
             }
         }
@@ -615,29 +645,43 @@ object BoardRenderer {
             }
         }
 
-        // Part labels come last so pads and copper cannot sit on top of the text.
-        flushLabels(native, palette)
-
         // --- ratsnest for the highlighted net ------------------------------
-        if (highlightNet >= 0) {
-            path.reset()
-            val range = board.netPinRange(highlightNet)
-            var first = true
-            for (k in range) {
-                val p = board.netPinIndex[k]
-                val bx = board.pinX[p]
-                val by = board.pinY[p]
-                if (first) {
-                    path.moveTo(vp.boardToScreenX(bx, by), vp.boardToScreenY(bx, by))
-                    first = false
-                } else {
+        // Straight lines joining the net's pads, so the connection can be followed
+        // where the routing itself is hidden - under a pour, under a part, or on a
+        // layer that is switched off. Drawn before the labels, which is what keeps
+        // the designators readable on top of it.
+        if (highlightNet >= 0 && netDisplay and NetDisplay.WEB != 0) {
+            val edges = board.netWebEdges(highlightNet)
+            if (edges.isNotEmpty()) {
+                path.reset()
+                var e = 0
+                while (e + 1 < edges.size) {
+                    val a = edges[e]
+                    val b = edges[e + 1]
+                    val ax = board.pinX[a]
+                    val ay = board.pinY[a]
+                    val bx = board.pinX[b]
+                    val by = board.pinY[b]
+                    path.moveTo(vp.boardToScreenX(ax, ay), vp.boardToScreenY(ax, ay))
                     path.lineTo(vp.boardToScreenX(bx, by), vp.boardToScreenY(bx, by))
+                    e += 2
                 }
+                // Same trick that made the designators readable: a band of the
+                // background colour under the line. The ratsnest has to read over
+                // pads, copper and part bodies, and a single hairline of any hue
+                // disappears into one of them.
+                strokePaint.color = palette.background.toArgb()
+                strokePaint.strokeWidth = WEB_STROKE_PX + 2.4f
+                native.drawPath(path, strokePaint)
+                strokePaint.color = palette.netWeb.toArgb()
+                strokePaint.strokeWidth = WEB_STROKE_PX
+                native.drawPath(path, strokePaint)
             }
-            strokePaint.color = palette.netWeb.toArgb()
-            strokePaint.strokeWidth = 1f
-            native.drawPath(path, strokePaint)
         }
+
+        // Part labels come last so pads, copper and the ratsnest cannot sit on top
+        // of the text.
+        flushLabels(native, palette)
 
         val ms = (System.nanoTime() - startedAt) / 1_000_000L
         if (ms > 60) {
@@ -678,11 +722,9 @@ object BoardRenderer {
      */
     private fun drawCopper(
         canvas: android.graphics.Canvas,
-        board: BoardModel,
         copper: CopperModel,
         vp: Viewport,
         palette: BoardPalette,
-        highlightNet: Int,
         showPours: Boolean,
         visMinX: Float,
         visMinY: Float,
@@ -744,30 +786,57 @@ object BoardRenderer {
             }
         }
 
-        // The highlighted net's own traces, redrawn on top in one colour. This is
-        // the view a repairer wants: the net lifted out of the rest of the copper.
-        if (highlightNet in 0 until board.netCount) {
-            highlightPath.reset()
-            val range = copper.netTrackRange(highlightNet)
-            for (k in range) {
-                val t = copper.netTrackIndex[k]
-                val bx1 = x1[t].toFloat()
-                val by1 = y1[t].toFloat()
-                val bx2 = x2[t].toFloat()
-                val by2 = y2[t].toFloat()
-                if ((bx1 < visMinX && bx2 < visMinX) || (bx1 > visMaxX && bx2 > visMaxX) ||
-                    (by1 < visMinY && by2 < visMinY) || (by1 > visMaxY && by2 > visMaxY)
-                ) continue
-                highlightPath.moveTo(vp.boardToScreenX(bx1, by1), vp.boardToScreenY(bx1, by1))
-                highlightPath.lineTo(vp.boardToScreenX(bx2, by2), vp.boardToScreenY(bx2, by2))
-            }
-            if (!highlightPath.isEmpty) {
-                copperPaint.color = palette.netHighlight.toArgb()
-                copperPaint.strokeWidth = max(1.6f, 6f * scale)
-                canvas.drawPath(highlightPath, copperPaint)
-            }
-        }
         return drawn
+    }
+
+    /**
+     * The highlighted net's own traces, redrawn in one colour over the rest of the
+     * copper.
+     *
+     * The net's segments come out of a CSR index built once per board, so this
+     * costs the routing of one net rather than another sweep of the whole copper
+     * layer, which on a GPU board is three hundred thousand segments.
+     *
+     * [showPours] gates the net's pour outlines the same way the copper pass gates
+     * every other pour. Power nets carry their plane's outline in the same index,
+     * and switching pours off should quieten them down too.
+     */
+    private fun drawNetTraces(
+        canvas: android.graphics.Canvas,
+        board: BoardModel,
+        vp: Viewport,
+        palette: BoardPalette,
+        highlightNet: Int,
+        showPours: Boolean,
+        visMinX: Float,
+        visMinY: Float,
+        visMaxX: Float,
+        visMaxY: Float,
+    ) {
+        val copper = board.copper ?: return
+        if (highlightNet < 0 || highlightNet >= board.netCount) return
+
+        highlightPath.reset()
+        val range = copper.netTrackRange(highlightNet)
+        for (k in range) {
+            val t = copper.netTrackIndex[k]
+            if (!showPours && copper.trackIsPour(t)) continue
+            val bx1 = copper.trackX1[t].toFloat()
+            val by1 = copper.trackY1[t].toFloat()
+            val bx2 = copper.trackX2[t].toFloat()
+            val by2 = copper.trackY2[t].toFloat()
+            if ((bx1 < visMinX && bx2 < visMinX) || (bx1 > visMaxX && bx2 > visMaxX) ||
+                (by1 < visMinY && by2 < visMinY) || (by1 > visMaxY && by2 > visMaxY)
+            ) continue
+            highlightPath.moveTo(vp.boardToScreenX(bx1, by1), vp.boardToScreenY(bx1, by1))
+            highlightPath.lineTo(vp.boardToScreenX(bx2, by2), vp.boardToScreenY(bx2, by2))
+        }
+        if (highlightPath.isEmpty) return
+        copperPaint.color = palette.netHighlight.toArgb()
+        // Thicker than any real trace on the board: the highlighted net has to win
+        // against the routing around it, including where the two overlap.
+        copperPaint.strokeWidth = max(1.6f, 6f * vp.scale)
+        canvas.drawPath(highlightPath, copperPaint)
     }
 
     /** Index of the smallest batched stroke width that is at least [wpx]. */
@@ -791,7 +860,7 @@ object BoardRenderer {
      * because pads, vias and copper are painted after the part outlines and would
      * otherwise cover the designator.
      */
-    private fun queueLabel(text: String, x: Float, y: Float, size: Float, colour: Int, halo: Boolean) {
+    private fun queueLabel(text: String, x: Float, y: Float, size: Float, colour: Int) {
         if (labelCount == labelTexts.size) {
             val grown = labelCount * 2
             labelTexts = labelTexts.copyOf(grown)
@@ -799,14 +868,12 @@ object BoardRenderer {
             labelYs = labelYs.copyOf(grown)
             labelSizes = labelSizes.copyOf(grown)
             labelColours = labelColours.copyOf(grown)
-            labelHalos = labelHalos.copyOf(grown)
         }
         labelTexts[labelCount] = text
         labelXs[labelCount] = x
         labelYs[labelCount] = y
         labelSizes[labelCount] = size
         labelColours[labelCount] = colour
-        labelHalos[labelCount] = halo
         labelCount++
     }
 
@@ -823,21 +890,23 @@ object BoardRenderer {
             val tw = textPaint.measureText(text)
             if (x + tw > right) x = right - tw
             if (x < 0f) x = 0f
-            if (labelHalos[i]) {
-                drawLabelWithHalo(canvas, text, x, labelYs[i], labelSizes[i],
-                    labelColours[i], palette.background)
-            } else {
-                textPaint.style = Paint.Style.FILL
-                textPaint.color = labelColours[i]
-                canvas.drawText(text, x, labelYs[i], textPaint)
-            }
+            drawLabelWithHalo(canvas, text, x, labelYs[i], labelSizes[i],
+                labelColours[i], palette.background)
         }
         labelCount = 0
     }
 
     /**
-     * Draws [label] with a dark outline behind the glyphs, so a label that spills
-     * over the part body stays legible. Assumes `textPaint.textSize` is already set.
+     * Draws [label] with a band of the background colour behind the glyphs.
+     *
+     * Every label gets one, not only the ones that spill outside their part. A
+     * designator that fits its outline still sits on top of that part's own pads,
+     * and on the light canvas a near-black name over near-black pads is the
+     * unreadable case: U812 and its neighbours are legible in the reference
+     * viewers because the text carries its own background, and no amount of
+     * palette tuning fixes a glyph the same colour as the thing behind it.
+     *
+     * Assumes `textPaint.textSize` is already set.
      */
     private fun drawLabelWithHalo(
         canvas: android.graphics.Canvas,

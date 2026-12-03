@@ -965,7 +965,13 @@ class GenCadParser private constructor(private val text: String) {
         val netNameIdx = IntArray(netCount) { pool.intern(netOrder[it]) }
         val netNumber = IntArray(netCount) { it }
         val netPinCount = IntArray(netCount)
-        for (j in pinNetArr) if (pinNetArr[j] in 0 until netCount) netPinCount[pinNetArr[j]]++
+        // Count the pins that carry each net. Iterating the array yields net ids,
+        // not positions, so index by position: getting this wrong makes the search
+        // list report a pad count that has nothing to do with what is drawn.
+        for (j in pinNetArr.indices) {
+            val n = pinNetArr[j]
+            if (n in 0 until netCount) netPinCount[n]++
+        }
         val netFlags = IntArray(netCount) { j ->
             (if (isGround(netOrder[j])) FLAG_NET_GROUND else 0) or
                 (BoardModel.SIDE_BOTH shl COMP_SIDE_SHIFT)

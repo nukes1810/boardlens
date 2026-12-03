@@ -3,6 +3,7 @@ package com.coppertrace.viewer.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.hypot
 
 /**
  * BoardModel is the shape every renderer and UI path reads, and most of its
@@ -193,6 +194,97 @@ class BoardModelTest {
         }
     }
 
+    /**
+     * The ratsnest has to be a minimum spanning tree, not a chain through the net
+     * in file order. GenCAD lists a net's pads in whatever order the file walks
+     * them, with the vias at the end, so a chain draws lines back and forth across
+     * the card - which is what this did before it was a tree.
+     */
+    @Test
+    fun ratsnestIsAMinimumSpanningTreeNotAChainInFileOrder() {
+        // Four pads in a line, listed out of order: a chain through the file costs
+        // 100 + 99 + 1, the tree costs 1 + 1 + 98.
+        val model = boardWith(
+            comp = IntArray(4),
+            net = IntArray(4),
+            pinX = floatArrayOf(0f, 100f, 1f, 2f),
+            pinY = floatArrayOf(0f, 0f, 0f, 0f),
+        )
+        val edges = model.netWebEdges(0)
+        assertEquals("three edges for four pads", 6, edges.size)
+        assertEquals("total wire length", 100f, webLength(model, edges), 0.01f)
+
+        // Every pad is reached, and the edges are global pin indices rather than
+        // positions in the net's own list.
+        val reached = HashSet<Int>()
+        for (i in edges.indices step 2) {
+            assertTrue("pin ${edges[i]} out of range", edges[i] in 0 until model.pinCount)
+            assertTrue("pin ${edges[i + 1]} out of range", edges[i + 1] in 0 until model.pinCount)
+            reached.add(edges[i])
+            reached.add(edges[i + 1])
+        }
+        assertEquals((0 until model.pinCount).toSet(), reached)
+
+        // A square: any three sides, so the total is three edges of ten.
+        val square = boardWith(
+            comp = IntArray(4),
+            net = IntArray(4),
+            pinX = floatArrayOf(0f, 10f, 10f, 0f),
+            pinY = floatArrayOf(0f, 0f, 10f, 10f),
+        )
+        assertEquals(6, square.netWebEdges(0).size)
+        assertEquals(30f, webLength(square, square.netWebEdges(0)), 0.01f)
+
+        // One pad has nothing to connect, and out of range asks answer empty rather
+        // than throwing: the renderer asks for whatever index a stale tap produced.
+        assertEquals(0, boardWith(comp = intArrayOf(0), net = intArrayOf(0)).netWebEdges(0).size)
+        assertEquals(0, model.netWebEdges(-1).size)
+        assertEquals(0, model.netWebEdges(99).size)
+    }
+
+    /**
+     * A ground net on a GPU board runs to sixteen thousand pads. A tree over that
+     * is a quarter of a second and a solid haze of lines, so those nets get no
+     * ratsnest at all and the renderer draws nothing rather than freezing.
+     */
+    @Test
+    fun ratsnestStopsAtNetsTooWideToRead() {
+        val wide = 512
+        val model = boardWith(
+            comp = IntArray(wide + 1),
+            net = IntArray(wide + 1),
+            pinX = FloatArray(wide + 1) { it.toFloat() },
+            pinY = FloatArray(wide + 1) { (it % 37).toFloat() },
+        )
+        // The cap itself is still served: 511 edges for 512 pads.
+        val atCap = boardWith(
+            comp = IntArray(wide),
+            net = IntArray(wide),
+            pinX = FloatArray(wide) { it.toFloat() },
+            pinY = FloatArray(wide) { (it % 37).toFloat() },
+        )
+        assertEquals(wide - 1, atCap.netWebEdges(0).size / 2)
+        assertEquals(0, model.netWebEdges(0).size)
+
+        // Asking twice must not recompute: the renderer asks once per frame.
+        val first = atCap.netWebEdges(0)
+        assertTrue("cached", first === atCap.netWebEdges(0))
+    }
+
+    /** Total board-space length of a ratsnest edge list. */
+    private fun webLength(model: BoardModel, edges: IntArray): Float {
+        var total = 0f
+        for (i in edges.indices step 2) {
+            val a = edges[i]
+            val b = edges[i + 1]
+            total += hypot(
+                (model.pinX[b] - model.pinX[a]).toDouble(),
+                (model.pinY[b] - model.pinY[a]).toDouble(),
+            ).toFloat()
+        }
+        return total
+    }
+
     /** Everything the grid reports for a window, as a set. */
     private fun gridHits(grid: SpatialGrid, minX: Float, minY: Float, maxX: Float, maxY: Float): Set<Int> {
         val hits = grid.query(minX, minY, maxX, maxY)
@@ -218,6 +310,8 @@ class BoardModelTest {
         compMaxX: FloatArray = FloatArray(components),
         compMaxY: FloatArray = FloatArray(components),
         pinDiameter: FloatArray = FloatArray(comp.size) { 1f },
+        pinX: FloatArray = FloatArray(comp.size) { it.toFloat() },
+        pinY: FloatArray = FloatArray(comp.size) { it.toFloat() },
     ): BoardModel {
         val pins = comp.size
         return BoardModel(
@@ -246,8 +340,8 @@ class BoardModelTest {
             pinNumber = IntArray(pins),
             pinName = IntArray(pins),
             pinFlags = IntArray(pins),
-            pinX = FloatArray(pins) { it.toFloat() },
-            pinY = FloatArray(pins) { it.toFloat() },
+            pinX = pinX,
+            pinY = pinY,
             pinDiameter = pinDiameter,
             netCount = nets,
             netName = IntArray(nets),

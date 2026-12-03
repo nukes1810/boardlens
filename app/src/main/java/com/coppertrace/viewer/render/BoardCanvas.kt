@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.coppertrace.viewer.core.BoardModel
 import com.coppertrace.viewer.core.MeasurePoint
+import com.coppertrace.viewer.core.NetDisplay
 
 /**
  * The board surface: drag to pan, pinch to zoom, tap to select a part or pin,
@@ -41,6 +42,7 @@ fun BoardCanvas(
     showLabels: Boolean,
     showCopper: Boolean = true,
     showPours: Boolean = true,
+    netDisplay: Int = NetDisplay.BOTH,
     measureFrom: MeasurePoint? = null,
     measureTo: MeasurePoint? = null,
     measureReadout: String? = null,
@@ -175,6 +177,7 @@ fun BoardCanvas(
             // they are background detail, so they are the first thing dropped while
             // a gesture is in progress. The signal traces stay.
             showPours = showPours && !interacting.value,
+            netDisplay = netDisplay,
             compact = interacting.value,
         )
 

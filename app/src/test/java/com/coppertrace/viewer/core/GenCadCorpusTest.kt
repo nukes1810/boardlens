@@ -93,6 +93,9 @@ class GenCadCorpusTest {
             // on the part. Scattered mechanical groups are the case that breaks the
             // usual assumption, and they are anchored on their biggest pad.
             checkLabelsLandOnTheirParts(board)?.let { problems += it }
+            // The pad count the search list shows has to be the number of pads the
+            // renderer can actually find for that net.
+            checkNetPadCounts(board)?.let { problems += it }
             if (problems.isNotEmpty()) {
                 failures++
                 println("  !! ${f.name}: ${problems.joinToString(", ")}")
@@ -284,5 +287,29 @@ class GenCadCorpusTest {
             )
         }
         return null
+    }
+
+    /**
+     * Null when every net's reported pad count matches the pads the renderer can
+     * reach through the CSR index. The search list prints [BoardModel.netPinCount]
+     * and the web, the copper and the inspector all walk [BoardModel.netPinRange],
+     * so when the two disagree the list lies about what is on the board. The
+     * parser once counted by indexing the net array with the net id instead of the
+     * position, which made every count wrong in both directions.
+     */
+    private fun checkNetPadCounts(b: BoardModel): String? {
+        var wrong = 0
+        var example = ""
+        for (n in 0 until b.netCount) {
+            val shown = b.netPinCount[n]
+            val drawn = b.netPinRange(n).count()
+            if (shown != drawn) {
+                wrong++
+                if (example.isEmpty()) {
+                    example = "'${b.netName(n)}' list $shown, drawn $drawn"
+                }
+            }
+        }
+        return if (wrong == 0) null else "$wrong of ${b.netCount} nets report the wrong pad count ($example)"
     }
 }

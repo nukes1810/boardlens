@@ -49,6 +49,7 @@ import com.coppertrace.viewer.R
 import com.coppertrace.viewer.core.BoardModel
 import com.coppertrace.viewer.core.MeasurePoint
 import com.coppertrace.viewer.core.Measurement
+import com.coppertrace.viewer.core.NetDisplay
 import com.coppertrace.viewer.core.ViewSettings
 import com.coppertrace.viewer.render.BoardCanvas
 import com.coppertrace.viewer.render.BoardPalette
@@ -100,6 +101,8 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
     var showLabels by remember { mutableStateOf(settings.showLabels) }
     var showCopper by remember { mutableStateOf(settings.showCopper) }
     var showPours by remember { mutableStateOf(settings.showPours) }
+    // How a picked net is drawn: its copper, the lines between its pads, or both.
+    var netDisplay by remember { mutableStateOf(settings.netDisplay) }
 
     // Measure mode: taps place the ends of a dimension instead of selecting a
     // part. The points are keyed to the board instance like the selection, because
@@ -209,6 +212,7 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                         showLabels = showLabels,
                         showCopper = showCopper,
                         showPours = showPours,
+                        netDisplay = netDisplay,
                         measureFrom = measureFrom,
                         measureTo = measureTo,
                         measureReadout = measureReadout,
@@ -401,6 +405,7 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                     showLabels = showLabels,
                     showCopper = showCopper,
                     showPours = showPours,
+                    netDisplay = netDisplay,
                     onTogglePins = {
                         showPins = !showPins; settings.showPins = showPins; revision.intValue++
                     },
@@ -412,6 +417,11 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                     },
                     onTogglePours = {
                         showPours = !showPours; settings.showPours = showPours; revision.intValue++
+                    },
+                    onCycleNetDisplay = {
+                        netDisplay = NetDisplay.next(netDisplay)
+                        settings.netDisplay = netDisplay
+                        revision.intValue++
                     },
                 )
             }
@@ -514,16 +524,20 @@ private fun InfoBar(
     showLabels: Boolean,
     showCopper: Boolean,
     showPours: Boolean,
+    netDisplay: Int,
     onTogglePins: () -> Unit,
     onToggleLabels: () -> Unit,
     onToggleCopper: () -> Unit,
     onTogglePours: () -> Unit,
+    onCycleNetDisplay: () -> Unit,
 ) {
     // revision is read so the bar refreshes when the viewport changes.
     @Suppress("UNUSED_EXPRESSION")
     revision.intValue
 
-    val selected = board != null && selection.component in 0 until board.componentCount
+    val selected = board != null &&
+        (selection.component in 0 until board.componentCount ||
+            selection.net in 0 until board.netCount)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -602,6 +616,16 @@ private fun InfoBar(
                     label = stringResource(R.string.chip_labels),
                     active = showLabels,
                 )
+                // How a picked net is drawn. A three-way switch rather than a
+                // toggle, because the two views answer different questions: the
+                // traces are where the copper physically runs, the ratsnest is
+                // which pads belong together, and on a board under pours only one
+                // of them may be visible.
+                LayerChip(
+                    onClick = onCycleNetDisplay,
+                    label = stringResource(netDisplayLabel(netDisplay)),
+                    active = true,
+                )
                 // The view state shares the chip row instead of sitting next to the
                 // counts: the counts line is the longest text in the bar ("3817
                 // parts · 27836 pins · 3002 nets · 325530 tracks" on a GPU board)
@@ -633,8 +657,14 @@ private fun viewSummary(viewport: Viewport): String {
     return "$side$mirror · ${viewport.zoomPercent()}%"
 }
 
-private fun sideIcon(side: Int): Int = when (side) {
-    Viewport.SIDE_TOP -> R.drawable.ic_side_top
+/** Label for the net display chip: it shows the mode you are in, and taps cycle it. */
+private fun netDisplayLabel(mode: Int): Int = when (mode) {
+    NetDisplay.TRACES -> R.string.net_display_traces
+    NetDisplay.WEB -> R.string.net_display_web
+    else -> R.string.net_display_both
+}
+
+private fun sideIcon(side: Int): Int = when (side) {    Viewport.SIDE_TOP -> R.drawable.ic_side_top
     Viewport.SIDE_BOTTOM -> R.drawable.ic_side_bottom
     else -> R.drawable.ic_side_both
 }
@@ -652,21 +682,30 @@ private fun sideName(side: Int): String = stringResource(
 @Composable
 private fun selectionSummary(board: BoardModel, selection: BoardSelection): String {
     val c = selection.component
-    val bits = mutableListOf(board.compName(c))
     val p = selection.pin
-    if (p in 0 until board.pinCount && board.pinComp[p] == c) {
-        val pad = board.pinName(p).ifEmpty { board.pinNumber(p) }
-        if (pad.isNotEmpty()) bits.add("pad $pad")
-    }
     val net = selection.net
+    val bits = mutableListOf<String>()
+    if (c in 0 until board.componentCount) {
+        bits.add(board.compName(c))
+        if (p in 0 until board.pinCount && board.pinComp[p] == c) {
+            val pad = board.pinName(p).ifEmpty { board.pinNumber(p) }
+            if (pad.isNotEmpty()) bits.add("pad $pad")
+        }
+    }
     if (net in 0 until board.netCount) {
         bits.add(board.netName(net))
     } else if (p in 0 until board.pinCount) {
         val pn = board.pinNet[p]
         if (pn in 0 until board.netCount) bits.add(board.netName(pn))
     }
-    val pins = pluralStringResource(R.plurals.pin_count, board.compPinCount[c], board.compPinCount[c])
-    bits.add(pins)
+    // The count belongs to whatever the line is about: a picked part's pins, or a
+    // net picked on its own, which has no part to count.
+    val count = when {
+        c in 0 until board.componentCount -> board.compPinCount[c]
+        net in 0 until board.netCount -> board.netPinCount[net]
+        else -> 0
+    }
+    if (count > 0) bits.add(pluralStringResource(R.plurals.pin_count, count, count))
     return bits.joinToString(" · ")
 }
 

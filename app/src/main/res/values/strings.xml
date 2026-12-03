@@ -22,6 +22,9 @@
     <string name="chip_copper">Copper</string>
     <string name="chip_pours">Pours</string>
     <string name="chip_labels">Labels</string>
+    <string name="net_display_traces">Net: traces</string>
+    <string name="net_display_web">Net: web</string>
+    <string name="net_display_both">Net: both</string>
     <string name="search_parts_nets">Search parts and nets</string>
     <string name="view_side">Viewing %1$s</string>
     <string name="side_state_top">top</string>

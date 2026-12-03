@@ -236,6 +236,84 @@ class BoardModel(
         return netPinStart[n] until netPinStart[n + 1]
     }
 
+    private val webCache = HashMap<Int, IntArray>()
+
+    /**
+     * Ratsnest for net [n]: the edges of a minimum spanning tree over the net's
+     * pads, as pin-index pairs `[a0, b0, a1, b1, ...]`.
+     *
+     * This is what the reference viewers draw when they show where a net is
+     * connected: straight lines joining every pad with the least total copper, so
+     * the shape of the connection stays visible where the real routing is buried
+     * under a pour or hidden behind a part. A tree, not a chain: the pads of a net
+     * come out of GenCAD in file order, which puts every via of the net at the
+     * end, so joining them in that order draws lines across the whole card.
+     *
+     * Nets wider than [MAX_WEB_PINS] answer empty. Power and ground on a GPU
+     * board run to sixteen thousand pads; a tree over that is 280M distance
+     * evaluations, a visible freeze on a phone, and a solid haze of lines that
+     * says nothing. Those nets are read from their copper, not from a ratsnest.
+     *
+     * Cached per net because the renderer asks once per frame. Only the draw
+     * thread calls this, so the cache needs no locking.
+     */
+    fun netWebEdges(net: Int): IntArray {
+        if (net < 0 || net >= netCount) return EMPTY_PINS
+        webCache[net]?.let { return it }
+        val edges = buildWeb(net)
+        webCache[net] = edges
+        return edges
+    }
+
+    private fun buildWeb(net: Int): IntArray {
+        val from = netPinStart[net]
+        val to = netPinStart[net + 1]
+        val n = to - from
+        if (n < 2 || n > MAX_WEB_PINS) return EMPTY_PINS
+
+        // Prim over the pads directly. n is capped at 512, so the O(n²) scan for
+        // the next vertex is a quarter of a million cheap float compares - no
+        // priority queue and no heap allocation worth worrying about.
+        val pins = IntArray(n) { netPinIndex[from + it] }
+        val x = FloatArray(n) { pinX[pins[it]] }
+        val y = FloatArray(n) { pinY[pins[it]] }
+        val used = BooleanArray(n)
+        val parent = IntArray(n) { -1 }
+        val best = FloatArray(n) { Float.MAX_VALUE }
+        best[0] = 0f
+        val edges = IntArray((n - 1) * 2)
+        var written = 0
+        for (step in 0 until n) {
+            var v = -1
+            var shortest = Float.MAX_VALUE
+            for (i in 0 until n) {
+                if (!used[i] && best[i] < shortest) {
+                    shortest = best[i]
+                    v = i
+                }
+            }
+            if (v < 0) break
+            used[v] = true
+            if (parent[v] >= 0) {
+                edges[written++] = pins[parent[v]]
+                edges[written++] = pins[v]
+            }
+            val vx = x[v]
+            val vy = y[v]
+            for (i in 0 until n) {
+                if (used[i]) continue
+                val dx = x[i] - vx
+                val dy = y[i] - vy
+                val d2 = dx * dx + dy * dy
+                if (d2 < best[i]) {
+                    best[i] = d2
+                    parent[i] = v
+                }
+            }
+        }
+        return if (written == edges.size) edges else edges.copyOf(written)
+    }
+
     /**
      * Pad whose position stands in for a scattered part's placement point, or -1
      * when the part is not scattered and its placement point can be used as is.
@@ -330,6 +408,11 @@ class BoardModel(
         const val FLAG_PIN_DUMMY_COMP = 8
         const val FLAG_PIN_VIA = 64
         const val FLAG_NET_GROUND = 1
+
+        /** Largest net [netWebEdges] builds a ratsnest for; see its doc. */
+        private const val MAX_WEB_PINS = 512
+
+        private val EMPTY_PINS = IntArray(0)
 
         // Component/net side lives at bits 6-7; pin side at bits 4-5. They differ
         // because the component flags reach bit 4, and pin type needs bits 0-2.
