@@ -167,7 +167,7 @@ jobject do_parse(JNIEnv *env, jbyteArray data) {
 extern "C" {
 
 JNIEXPORT jobject JNICALL
-Java_com_coppertrace_viewer_core_BoardNative_parse(JNIEnv *env, jobject /*self*/, jbyteArray data) {
+Java_com_boardlens_viewer_core_BoardNative_parse(JNIEnv *env, jobject /*self*/, jbyteArray data) {
 	// Nothing below this point may be allowed to unwind into the JVM: an escaping
 	// C++ exception reaches std::terminate and kills the process with SIGABRT,
 	// which is what a corrupt board file used to do.
@@ -192,20 +192,20 @@ Java_com_coppertrace_viewer_core_BoardNative_parse(JNIEnv *env, jobject /*self*/
 }
 
 JNIEXPORT void JNICALL
-Java_com_coppertrace_viewer_core_BoardNative_freeBuffer(JNIEnv *env, jobject /*self*/, jobject buffer) {
+Java_com_boardlens_viewer_core_BoardNative_freeBuffer(JNIEnv *env, jobject /*self*/, jobject buffer) {
 	if (buffer == nullptr) return;
 	void *addr = env->GetDirectBufferAddress(buffer);
 	if (addr != nullptr) std::free(addr);
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_coppertrace_viewer_core_BoardNative_lastError(JNIEnv *env, jobject /*self*/) {
+Java_com_boardlens_viewer_core_BoardNative_lastError(JNIEnv *env, jobject /*self*/) {
 	std::lock_guard<std::mutex> lock(g_mutex);
 	return to_jstring(env, g_last_error);
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_coppertrace_viewer_core_BoardNative_formatName(JNIEnv *env, jobject /*self*/) {
+Java_com_boardlens_viewer_core_BoardNative_formatName(JNIEnv *env, jobject /*self*/) {
 	std::lock_guard<std::mutex> lock(g_mutex);
 	return to_jstring(env, g_format_name);
 }

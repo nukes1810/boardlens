@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Dark on purpose: the board canvas is dark and Compose uses a dark scheme. -->
-    <style name="Theme.CopperTrace" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.BoardLens" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/board_background</item>
         <item name="android:statusBarColor">@color/board_background</item>
         <item name="android:navigationBarColor">@color/board_background</item>

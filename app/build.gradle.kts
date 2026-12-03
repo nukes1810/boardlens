@@ -9,7 +9,7 @@ plugins {
  * Release signing lives in `keystore.properties` next to this file, which is
  * git-ignored:
  *
- *     storeFile=C:/keys/coppertrace.jks
+ *     storeFile=C:/keys/BoardLens.jks
  *     storePassword=...
  *     keyAlias=upload
  *     keyPassword=...
@@ -23,13 +23,13 @@ val keystoreProperties = Properties().apply {
 }
 
 android {
-    namespace = "com.coppertrace.viewer"
+    namespace = "com.boardlens.viewer"
     compileSdk = 37
     compileSdkMinor = 1
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
-        applicationId = "com.coppertrace.viewer"
+        applicationId = "com.boardlens.viewer"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
@@ -89,6 +89,9 @@ android {
 
     buildFeatures {
         compose = true
+        // AboutSheet reads BuildConfig.VERSION_NAME; AGP 9 keeps this off unless
+        // it is asked for.
+        buildConfig = true
     }
 
     compileOptions {

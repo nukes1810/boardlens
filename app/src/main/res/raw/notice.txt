@@ -1,7 +1,8 @@
-CopperTrace displays boardview files. Parts of it are built from open source
+BoardLens displays boardview files. Parts of it are built from open source
 work, credited below with the licence that applies to each.
 
-CopperTrace itself: Copyright (c) 2026 the author. All rights reserved.
+BoardLens itself: Copyright (c) 2026 nukes1810. All rights reserved.
+See the LICENSE file at the root of the distribution.
 
 
 ===================================================================

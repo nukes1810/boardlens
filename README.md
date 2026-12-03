@@ -1,4 +1,4 @@
-# CopperTrace
+# BoardLens
 
 A boardview viewer for Android. It opens a GenCAD (`.cad`, `.gcn`) or PowerPCB
 (`.brd`, `.ftd`, `.fzd`) file and draws the board: parts with their real pad
@@ -56,9 +56,9 @@ boards themselves are not in the repository.
 
 | Path | What lives there |
 |---|---|
-| `app/src/main/java/com/coppertrace/viewer/core/` | board model, GenCAD reader, `.brd` buffer decoder, spatial grid |
-| `app/src/main/java/com/coppertrace/viewer/render/` | viewport, Canvas renderer, palette |
-| `app/src/main/java/com/coppertrace/viewer/ui/` | Compose screens: board, inspector, parts/nets, licences |
+| `app/src/main/java/com/boardlens/viewer/core/` | board model, GenCAD reader, `.brd` buffer decoder, spatial grid |
+| `app/src/main/java/com/boardlens/viewer/render/` | viewport, Canvas renderer, palette |
+| `app/src/main/java/com/boardlens/viewer/ui/` | Compose screens: board, inspector, parts/nets, settings, about, licences |
 | `app/src/main/cpp/` | JNI bridge plus the vendored OpenBoardView core (`.brd` only) |
 | `tools/` | host harness and Python reference tools used to check the parser |
 
@@ -72,7 +72,7 @@ registers, and the failure is a crash on first board open.
 Signing reads `keystore.properties` in the project root (git-ignored):
 
 ```
-storeFile=C:/keys/coppertrace.jks
+storeFile=C:/keys/boardlens.jks
 storePassword=...
 keyAlias=upload
 keyPassword=...
@@ -92,7 +92,7 @@ keep forever.
 
    ```
    "C:\Program Files\Android\Android Studio\jbr\bin\keytool.exe" -genkeypair \
-       -v -keystore %USERPROFILE%\keys\coppertrace.jks -alias upload \
+       -v -keystore %USERPROFILE%\keys\boardlens.jks -alias upload \
        -keyalg RSA -keysize 2048 -validity 10000
    ```
 
@@ -113,12 +113,14 @@ keep forever.
    store listing (name, short/long description, icon, at least two screenshots).
 
 The name "OpenBoardView" belongs to the upstream project, which is why this app
-is called CopperTrace and uses its own `applicationId`.
+is called BoardLens and uses its own `applicationId` (`com.boardlens.viewer`).
 
 ## Licence status
 
-The vendored OpenBoardView core is MIT (`app/src/main/cpp/openboardview_upstream_LICENSE`),
-`utf8.h` is public domain, and the rest is Apache-2.0 AndroidX plus this app's
-own code. There is no copyleft in the tree, so no source release is required.
-The full notices ship in `app/src/main/res/raw/notice.txt` and are shown in
-app under **More options > Open source licences**.
+BoardLens's own code is proprietary — Copyright (c) 2026 nukes1810, all rights
+reserved, see `LICENSE` at the root of this repository. The vendored
+OpenBoardView core is MIT (`app/src/main/cpp/openboardview_upstream_LICENSE`),
+`utf8.h` is public domain, and the rest is Apache-2.0 AndroidX. There is no
+copyleft in the tree, so no source release is required. The full notices ship
+in `app/src/main/res/raw/notice.txt` and are shown in app under
+**More options > Open source licences**.

@@ -1,0 +1,33 @@
+BoardLens — Copyright (c) 2026 nukes1810. All rights reserved.
+
+This application, including all source code written for it, is proprietary.
+No permission is granted to copy, modify, redistribute, sublicense, sell,
+reverse-engineer or create derivative works from it, in whole or in part,
+except where such a restriction cannot legally be imposed or where a
+separate written agreement says otherwise.
+
+The following third-party components are NOT covered by the above. They
+remain under their own licences, reproduced in full in
+app/src/main/res/raw/notice.txt and shown in-app under
+"More options > Open source licences":
+
+  * OpenBoardView core (board model and .brd reader), vendored in
+    app/src/main/cpp/openboardview/ — MIT Licence,
+    Copyright (c) 2016 Chloridite and OpenBoardView contributors.
+    The MIT licence permits use in proprietary software provided the
+    copyright and permission notice stay with the distribution, which
+    they do.
+
+  * utf8.h — public domain.
+
+  * Android Jetpack / Jetpack Compose — Apache License 2.0.
+
+Boardview and design files opened by the application belong to their
+owners; this application makes no claim to them.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

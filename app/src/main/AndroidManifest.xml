@@ -8,7 +8,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:largeHeap="true"
-        android:theme="@style/Theme.CopperTrace">
+        android:theme="@style/Theme.BoardLens">
 
         <activity
             android:name=".MainActivity"

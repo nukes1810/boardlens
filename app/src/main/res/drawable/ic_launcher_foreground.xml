@@ -3,28 +3,54 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- chip body -->
-    <path
-        android:fillColor="#2E7DD1"
-        android:pathData="M38,38h32v32h-32z" />
-    <!-- chip pins -->
-    <path
-        android:fillColor="#8FB8DE"
-        android:pathData="M44,28h4v10h-4zM56,28h4v10h-4zM44,70h4v10h-4zM56,70h4v10h-4zM28,44h10v4h-10zM28,56h10v4h-10zM70,44h10v4h-10zM70,56h10v4h-10z" />
-    <!-- routing traces -->
+    <!-- Board traces running in from the corners; visible on squircle masks. -->
     <path
         android:strokeColor="#F2B33D"
         android:strokeWidth="2.5"
-        android:pathData="M22,22h18v14" />
+        android:pathData="M14,22h10v8" />
     <path
         android:strokeColor="#F2B33D"
         android:strokeWidth="2.5"
-        android:pathData="M86,86h-18v-14" />
-    <!-- vias -->
+        android:pathData="M94,86h-10v-8" />
     <path
         android:fillColor="#F2B33D"
-        android:pathData="M20,20m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+        android:pathData="M12,22m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
     <path
         android:fillColor="#F2B33D"
-        android:pathData="M88,88m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+        android:pathData="M96,86m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+    <!-- Lens glass: a piece of board seen through the lens. -->
+    <path
+        android:fillColor="#152A40"
+        android:pathData="M46,46m-20,0a20,20 0,1 1,40 0a20,20 0,1 1,-40 0" />
+    <!-- Copper and routing inside the lens, in the canvas palette colours. -->
+    <path
+        android:strokeColor="#F2824E"
+        android:strokeWidth="2.5"
+        android:pathData="M31,42h9v9" />
+    <path
+        android:strokeColor="#4E90E2"
+        android:strokeWidth="2.5"
+        android:pathData="M38,58h12v-6" />
+    <path
+        android:fillColor="#E9B38C"
+        android:pathData="M31,42m-2.4,0a2.4,2.4 0,1 1,4.8 0a2.4,2.4 0,1 1,-4.8 0" />
+    <path
+        android:fillColor="#E9B38C"
+        android:pathData="M40,51m-2.4,0a2.4,2.4 0,1 1,4.8 0a2.4,2.4 0,1 1,-4.8 0" />
+    <path
+        android:fillColor="#E9B38C"
+        android:pathData="M50,52m-2.4,0a2.4,2.4 0,1 1,4.8 0a2.4,2.4 0,1 1,-4.8 0" />
+    <path
+        android:fillColor="#E9B38C"
+        android:pathData="M50,58m-2.4,0a2.4,2.4 0,1 1,4.8 0a2.4,2.4 0,1 1,-4.8 0" />
+    <!-- Lens ring and handle in amber copper. -->
+    <path
+        android:strokeColor="#FFC24A"
+        android:strokeWidth="5"
+        android:pathData="M46,46m-20,0a20,20 0,1 1,40 0a20,20 0,1 1,-40 0" />
+    <path
+        android:strokeColor="#FFC24A"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:pathData="M60.5,60.5L75,75" />
 </vector>

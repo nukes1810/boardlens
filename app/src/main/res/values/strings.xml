@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">CopperTrace</string>
+    <string name="app_name">BoardLens</string>
 
     <string name="open_board_file">Open board file</string>
     <string name="open_file">Open</string>
@@ -36,6 +36,11 @@
     <string name="close">Close</string>
     <string name="highlight_net">Net</string>
 
+    <!-- The fingertip is wider than the gap between a small part's pads, so a tap
+         can mean several of them. The card asks which one. -->
+    <string name="pad_picker_title">Pads under your finger</string>
+    <string name="pad_picker_row">pin %1$s · %2$s</string>
+
     <string name="measure">Measure</string>
     <string name="measure_clear">Clear</string>
     <string name="measure_hint">Tap a second pad to measure</string>
@@ -45,11 +50,42 @@
     <string name="measure_delta">ΔX %1$s  ΔY %2$s  ∠ %3$s°</string>
     <string name="measure_gap">gap %1$s mm edge to edge</string>
     <string name="measure_overlap">pads overlap %1$s mm</string>
+    <string name="measure_gap_mils">gap %1$s mil edge to edge</string>
+    <string name="measure_overlap_mils">pads overlap %1$s mil</string>
 
     <string name="more_options">More options</string>
+    <string name="settings">Settings</string>
+    <string name="about">About</string>
     <string name="licences">Open source licences</string>
     <string name="licences_title">Open source licences</string>
-    <string name="licences_summary">CopperTrace is built from open source code. Its licences are reproduced in full below.</string>
+    <string name="licences_summary">BoardLens is built from open source code. Its licences are reproduced in full below.</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="setting_canvas">Canvas</string>
+    <string name="canvas_dark">Dark</string>
+    <string name="canvas_light">Light</string>
+    <string name="setting_labels">Part labels</string>
+    <string name="label_size_small">Small</string>
+    <string name="label_size_normal">Normal</string>
+    <string name="label_size_large">Large</string>
+    <string name="setting_units">Measure units</string>
+    <string name="units_mm">mm</string>
+    <string name="units_mils">Mils</string>
+    <string name="setting_keep_screen_on">Keep screen on</string>
+
+    <!-- About. author_name and github_url are the two lines to edit when the
+         project gets its public home; everything else reads from them. -->
+    <string name="author_name" translatable="false">nukes1810</string>
+    <string name="github_url" translatable="false">https://github.com/nukes1810/boardlens</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_tagline">Boardview viewer for PCB repair: GenCAD and .brd boards, nets, pads and measurements on your phone.</string>
+    <string name="about_author">Built by %1$s</string>
+    <string name="about_github">Source and updates on GitHub</string>
+    <string name="about_copyright">© 2026 %1$s. All rights reserved.</string>
+    <string name="about_disclaimer_title">Legal disclaimer</string>
+    <string name="about_disclaimer">BoardLens is provided as is, without warranty of any kind, to the maximum extent permitted by law. Use it only on equipment you own or are authorised to repair, and at your own risk: the author accepts no liability for damage to any device, data loss, or decisions made from what the screen shows.</string>
+    <string name="about_privacy">Boardview and design files belong to their owners. BoardLens has no account, no ads and no analytics: it never collects, transmits or stores anything about the files you open.</string>
+    <string name="about_openboardview">BoardLens is not affiliated with or endorsed by OpenBoardView. Parts of it are built from OpenBoardView, used under its MIT licence; see Open source licences.</string>
 
     <string name="status_counts">%1$d parts · %2$d pins · %3$d nets</string>
     <string name="status_counts_copper">%1$d parts · %2$d pins · %3$d nets · %4$d tracks</string>
