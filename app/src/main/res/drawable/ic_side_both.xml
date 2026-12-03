@@ -1,0 +1,17 @@
+﻿<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Outlined card with a pointer on each face: both layers are being drawn. -->
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2"
+        android:pathData="M6,9 h12 v6 h-12 z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M12,4 L15.5,8.5 L8.5,8.5 Z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M12,20 L8.5,15.5 L15.5,15.5 Z" />
+</vector>

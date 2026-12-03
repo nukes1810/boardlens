@@ -1,5 +1,6 @@
 package com.coppertrace.viewer.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -56,7 +57,11 @@ fun InspectorCard(
 
     Card(
         modifier = modifier.width(320.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)),
+        // Opaque, and edged. A translucent card over the light canvas is nearly the
+        // same colour as the board behind it, so the readout melted into the drawing
+        // and the part name you had just picked was the hardest thing on screen.
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
     ) {
         Row(
@@ -69,6 +74,7 @@ fun InspectorCard(
                 text = board.compName(component),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f),
             )
             CloseButton(onClick = onClose, contentDescription = stringResource(R.string.close))

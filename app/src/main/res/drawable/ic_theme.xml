@@ -1,0 +1,16 @@
+﻿<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Half-filled circle: the usual "invert the canvas" mark. The button next to
+         it flips both the board and the chrome around it, so the mark has to say
+         "which way round", not "brightness". -->
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2"
+        android:pathData="M12,4 A8,8 0 1 1 12,20 A8,8 0 1 1 12,4" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M12,4 A8,8 0 0 1 12,20 Z" />
+</vector>

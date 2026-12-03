@@ -108,6 +108,30 @@ class ViewportTest {
         assertTrue("top=$top bottom=$bottom", bottom > top)
     }
 
+    /**
+     * The floating control column sits over the right of the canvas, so fitting
+     * into the whole canvas centres the card underneath it - on a phone that hides
+     * the right third of the board, which is where the connectors are. The inset
+     * gives that strip back.
+     */
+    @Test
+    fun `fit holds the box clear of a right hand inset`() {
+        val inset = 112f
+        val vp = viewport()
+        vp.fit(-4000f, -100f, 4000f, 100f, padding = 24f, rightInset = inset)
+
+        // Width is the limit, and the usable width is the canvas less the padding
+        // on both sides and the column on the right.
+        assertEquals((1000f - 48f - inset) / 8000f, vp.scale, 1e-4f)
+
+        val left = vp.boardToScreenX(-4000f, 0f)
+        val right = vp.boardToScreenX(4000f, 0f)
+        assertTrue("left=$left", left >= 24f - 0.01f)
+        assertTrue("right=$right", right <= 1000f - 24f - inset + 0.01f)
+        // The box is centred in what is left, not shoved into a corner.
+        assertEquals((24f + 1000f - 24f - inset) / 2f, (left + right) / 2f, 0.01f)
+    }
+
     @Test
     fun `centerOn puts a board point at the canvas centre`() {
         val vp = viewport()

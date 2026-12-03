@@ -111,8 +111,9 @@ data class BoardPalette(
          * as background rather than subject. That is what makes C1206 legible at
          * 100% on a 213 mm card.
          *
-         * The app chrome stays dark either way; only the canvas changes, which is
-         * also what TraceBoard does.
+         * The app chrome follows this scheme - see
+         * [com.coppertrace.viewer.ui.CopperTraceTheme] - so a light board never
+         * sits under dark buttons and a dark board never sits under white ones.
          */
         val Light = BoardPalette(
             background = Color(0xFFF2F3F5),

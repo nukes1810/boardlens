@@ -106,6 +106,10 @@ class Viewport {
      * box is built from pins, outline and copper, but a pad is drawn around its
      * pin and a part label around its box, so without a margin the parts on the
      * board edge are flush against the canvas and their names get cut off.
+     *
+     * [rightInset] is screen-space space held back on the right, for the floating
+     * control column: fitting into the whole canvas puts those buttons on top of
+     * the board's right-hand edge, which is where the connectors usually are.
      */
     fun fit(
         minX: Float,
@@ -114,6 +118,7 @@ class Viewport {
         maxY: Float,
         margin: Float = 0f,
         padding: Float = 24f,
+        rightInset: Float = 0f,
     ) {
         if (canvasWidth <= 0f || canvasHeight <= 0f) return
         val x0 = minX - margin
@@ -122,7 +127,7 @@ class Viewport {
         val y1 = maxY + margin
         val bw = max(1f, x1 - x0)
         val bh = max(1f, y1 - y0)
-        val availW = max(1f, canvasWidth - padding * 2f)
+        val availW = max(1f, canvasWidth - padding * 2f - rightInset)
         val availH = max(1f, canvasHeight - padding * 2f)
 
         centreBoardX = (x0 + x1) / 2f
@@ -132,7 +137,10 @@ class Viewport {
         val sx = if (rotated) availH / bw else availW / bw
         val sy = if (rotated) availW / bh else availH / bh
         scale = min(sx, sy)
-        offsetX = 0f
+        // Half the inset, because the box is centred in what is left: shifting the
+        // centre left by half of it lands the box between `padding` and
+        // `canvasWidth - padding - rightInset`.
+        offsetX = -rightInset / 2f
         offsetY = 0f
     }
 

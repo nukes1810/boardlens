@@ -1,5 +1,6 @@
 package com.coppertrace.viewer.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,12 +10,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
@@ -25,7 +25,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
@@ -36,10 +35,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.coppertrace.viewer.R
@@ -56,6 +59,9 @@ import com.coppertrace.viewer.viewmodel.LoadState
 import java.util.Locale
 import kotlinx.coroutines.delay
 
+/** Width of the floating control column, including its end padding. */
+private val ControlColumnWidth = 56.dp
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
@@ -68,8 +74,17 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
     var lightCanvas by remember { mutableStateOf(settings.lightCanvas) }
     val palette = if (lightCanvas) BoardPalette.Light else BoardPalette.Dark
 
+    // The window and the system bars are not drawn by Compose, so they are painted
+    // by hand whenever the canvas scheme moves. MainActivity does the first pass
+    // before the window is shown; this catches every change after that.
+    LaunchedEffect(lightCanvas) { applyWindowColours(context, lightCanvas) }
+
     val viewport = remember { Viewport() }
     val revision = remember { mutableIntStateOf(0) }
+
+    // Screen space the control column occupies. Fit holds it back so the card is
+    // framed in the canvas the user can actually see, not under the buttons.
+    val rightInsetPx = controlColumnPx()
 
     // Selection is keyed to the board instance on purpose. Resetting it from a
     // LaunchedEffect instead leaves one frame composed against the new board with
@@ -115,7 +130,7 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
             delay(25)
             attempts++
         }
-        fit(viewport, b, revision)
+        fit(viewport, b, revision, rightInsetPx)
     }
 
     (viewModel.state as? LoadState.Error)?.let { err ->
@@ -125,7 +140,7 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
         }
     }
 
-    MaterialTheme(colorScheme = darkColorScheme()) {
+    CopperTraceTheme(lightCanvas) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
@@ -144,8 +159,16 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                         TextButton(onClick = onOpenFile) {
                             Text(stringResource(R.string.open_file))
                         }
-                        TextButton(onClick = { showPartsSheet = true }, enabled = board != null) {
-                            Text(stringResource(R.string.parts_list))
+                        // Search is the way you find one part in 3,800, so it gets
+                        // its own button rather than hiding behind the word "Parts".
+                        IconButton(
+                            onClick = { showPartsSheet = true },
+                            enabled = board != null,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_search),
+                                contentDescription = stringResource(R.string.search_parts_nets),
+                            )
                         }
                         // Low-frequency things go behind an overflow button: the
                         // bar is over the board, and every extra button is board
@@ -160,27 +183,6 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false },
                         ) {
-                            // View options that are set once and left alone. They
-                            // live here rather than in the control column because
-                            // every control-column button covers part of the board.
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.canvas_theme)) },
-                                trailingIcon = { Checkbox(checked = lightCanvas, onCheckedChange = null) },
-                                onClick = {
-                                    lightCanvas = !lightCanvas
-                                    settings.lightCanvas = lightCanvas
-                                    revision.intValue++
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.show_labels)) },
-                                trailingIcon = { Checkbox(checked = showLabels, onCheckedChange = null) },
-                                onClick = {
-                                    showLabels = !showLabels
-                                    settings.showLabels = showLabels
-                                    revision.intValue++
-                                },
-                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.licences)) },
                                 onClick = {
@@ -238,7 +240,7 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                             }
                         },
                         onDoubleTap = {
-                            board?.let { fit(viewport, it, revision) }
+                            board?.let { fit(viewport, it, revision, rightInsetPx) }
                         },
                     )
 
@@ -254,8 +256,15 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                             .padding(end = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        // The column prints viewport state (which side is showing,
+                        // whether the view is mirrored), so it has to subscribe to
+                        // the same counter the canvas does. Without this read the
+                        // side button's own icon never changed when you tapped it.
+                        @Suppress("UNUSED_EXPRESSION")
+                        revision.intValue
+
                         ControlButton(
-                            onClick = { board?.let { fit(viewport, it, revision) } },
+                            onClick = { board?.let { fit(viewport, it, revision, rightInsetPx) } },
                             label = stringResource(R.string.fit),
                             contentDescription = stringResource(R.string.fit),
                         )
@@ -281,12 +290,12 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                             label = "\u2212",
                             contentDescription = stringResource(R.string.zoom_out),
                         )
-                        ControlButton(
+                        ControlIconButton(
                             onClick = {
                                 viewport.rotationDeg = (viewport.rotationDeg + 90f) % 360f
-                                board?.let { fit(viewport, it, revision) }
+                                board?.let { fit(viewport, it, revision, rightInsetPx) }
                             },
-                            label = "90°",
+                            iconRes = R.drawable.ic_rotate,
                             contentDescription = stringResource(R.string.rotate),
                         )
                         ControlButton(
@@ -296,8 +305,9 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                             },
                             label = "⇄",
                             contentDescription = stringResource(R.string.mirror),
+                            active = viewport.mirrored,
                         )
-                        ControlButton(
+                        ControlIconButton(
                             onClick = {
                                 viewport.side = when (viewport.side) {
                                     Viewport.SIDE_BOTH -> Viewport.SIDE_TOP
@@ -306,36 +316,24 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                                 }
                                 revision.intValue++
                             },
-                            label = when (viewport.side) {
-                                Viewport.SIDE_TOP -> "T"
-                                Viewport.SIDE_BOTTOM -> "B"
-                                else -> "⇕"
-                            },
-                            contentDescription = stringResource(R.string.side_both),
+                            iconRes = sideIcon(viewport.side),
+                            contentDescription = stringResource(
+                                R.string.view_side,
+                                sideName(viewport.side),
+                            ),
+                            active = viewport.side != Viewport.SIDE_BOTH,
                         )
-                        ControlButton(
+                        ControlIconButton(
                             onClick = {
-                                showPins = !showPins; settings.showPins = showPins; revision.intValue++
+                                lightCanvas = !lightCanvas
+                                settings.lightCanvas = lightCanvas
+                                revision.intValue++
                             },
-                            label = "P",
-                            contentDescription = stringResource(R.string.show_pins),
-                            active = showPins,
-                        )
-                        ControlButton(
-                            onClick = {
-                                showCopper = !showCopper; settings.showCopper = showCopper; revision.intValue++
-                            },
-                            label = "C",
-                            contentDescription = stringResource(R.string.show_copper),
-                            active = showCopper,
-                        )
-                        ControlButton(
-                            onClick = {
-                                showPours = !showPours; settings.showPours = showPours; revision.intValue++
-                            },
-                            label = "O",
-                            contentDescription = stringResource(R.string.show_pours),
-                            active = showPours,
+                            iconRes = R.drawable.ic_theme,
+                            contentDescription = stringResource(
+                                if (lightCanvas) R.string.canvas_theme_dark else R.string.canvas_theme_light,
+                            ),
+                            active = lightCanvas,
                         )
                     }
 
@@ -394,7 +392,28 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                     }
                 }
 
-                StatusBar(board = board, viewport = viewport, revision = revision)
+                InfoBar(
+                    board = board,
+                    viewport = viewport,
+                    revision = revision,
+                    selection = selection,
+                    showPins = showPins,
+                    showLabels = showLabels,
+                    showCopper = showCopper,
+                    showPours = showPours,
+                    onTogglePins = {
+                        showPins = !showPins; settings.showPins = showPins; revision.intValue++
+                    },
+                    onToggleLabels = {
+                        showLabels = !showLabels; settings.showLabels = showLabels; revision.intValue++
+                    },
+                    onToggleCopper = {
+                        showCopper = !showCopper; settings.showCopper = showCopper; revision.intValue++
+                    },
+                    onTogglePours = {
+                        showPours = !showPours; settings.showPours = showPours; revision.intValue++
+                    },
+                )
             }
         }
 
@@ -443,7 +462,7 @@ private class BoardSelection {
     var net by mutableIntStateOf(-1)
 }
 
-private fun fit(viewport: Viewport, board: BoardModel, revision: MutableIntState) {
+private fun fit(viewport: Viewport, board: BoardModel, revision: MutableIntState, rightInset: Float) {
     // Frame the board's own edge, not the model box: the model box also covers
     // pins and copper that a bad footprint throws off the card, and on
     // MS-V388 REV 5.0 that is a 92 mm bracket tab 36 mm past the edge, which
@@ -468,58 +487,196 @@ private fun fit(viewport: Viewport, board: BoardModel, revision: MutableIntState
     // rare bracket tab is allowed to hang over.
     val span = maxOf(x1 - x0, y1 - y0)
     val margin = minOf(board.maxPadReach, span * 0.04f)
-    viewport.fit(x0, y0, x1, y1, margin = margin)
+    // Hold back the width of the control column. Fitting into the whole canvas
+    // centres the card under those buttons, and on a phone that is the right-hand
+    // third of the board - which is where the connectors are.
+    viewport.fit(x0, y0, x1, y1, margin = margin, rightInset = rightInset)
     viewport.rememberFitScale()
     revision.intValue++
 }
 
+/**
+ * The bar along the bottom: what is selected, which layers are on, and which way
+ * the board is looking.
+ *
+ * It is opaque on purpose. The floating cards over the canvas are translucent, and
+ * on the light canvas a translucent panel of nearly the same colour as the board
+ * reads as a smudge on the drawing rather than as information. This bar is part of
+ * the chrome, not an overlay, so it gets a solid surface and a rule along the top.
+ */
 @Composable
-private fun StatusBar(
+private fun InfoBar(
     board: BoardModel?,
     viewport: Viewport,
     revision: MutableIntState,
+    selection: BoardSelection,
+    showPins: Boolean,
+    showLabels: Boolean,
+    showCopper: Boolean,
+    showPours: Boolean,
+    onTogglePins: () -> Unit,
+    onToggleLabels: () -> Unit,
+    onToggleCopper: () -> Unit,
+    onTogglePours: () -> Unit,
 ) {
     // revision is read so the bar refreshes when the viewport changes.
     @Suppress("UNUSED_EXPRESSION")
     revision.intValue
-    Row(
+
+    val selected = board != null && selection.component in 0 until board.componentCount
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .background(MaterialTheme.colorScheme.surface),
     ) {
-        Text(
-            // The track count is the visible proof that routed copper made it in:
-            // a GenCAD board that shows 0 tracks is a parser bug, and this is the
-            // only place it is obvious without opening logcat.
-            //
-            // One line, ellipsised: this bar sits on top of the board, and a text
-            // that wraps to three lines hides a third of the view.
-            text = when {
-                board == null -> stringResource(R.string.no_board_loaded)
-                board.copper != null && board.copper!!.trackCount > 0 -> stringResource(
-                    R.string.status_counts_copper,
-                    board.componentCount, board.pinCount, board.netCount, board.copper!!.trackCount,
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (selected && board != null) {
+                    // The picked part, pad and net, kept on screen whether or not
+                    // the detail card is open: the card covers the board, and the
+                    // thing you most want to see while panning is what you picked.
+                    Text(
+                        text = selectionSummary(board, selection),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    // The track count is the visible proof that routed copper made it in:
+                    // a GenCAD board that shows 0 tracks is a parser bug, and this is the
+                    // only place it is obvious without opening logcat.
+                    Text(
+                        text = when {
+                            board == null -> stringResource(R.string.no_board_loaded)
+                            board.copper != null && board.copper!!.trackCount > 0 -> stringResource(
+                                R.string.status_counts_copper,
+                                board.componentCount, board.pinCount, board.netCount, board.copper!!.trackCount,
+                            )
+                            else -> stringResource(
+                                R.string.status_counts, board.componentCount, board.pinCount, board.netCount,
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LayerChip(
+                    onClick = onTogglePins,
+                    label = stringResource(R.string.chip_pins),
+                    active = showPins,
                 )
-                else -> stringResource(
-                    R.string.status_counts, board.componentCount, board.pinCount, board.netCount,
+                LayerChip(
+                    onClick = onToggleCopper,
+                    label = stringResource(R.string.chip_copper),
+                    active = showCopper,
                 )
-            },
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .padding(end = 12.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = stringResource(R.string.zoom_percent, viewport.zoomPercent()),
-            maxLines = 1,
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+                LayerChip(
+                    onClick = onTogglePours,
+                    label = stringResource(R.string.chip_pours),
+                    active = showPours,
+                )
+                LayerChip(
+                    onClick = onToggleLabels,
+                    label = stringResource(R.string.chip_labels),
+                    active = showLabels,
+                )
+                // The view state shares the chip row instead of sitting next to the
+                // counts: the counts line is the longest text in the bar ("3817
+                // parts · 27836 pins · 3002 nets · 325530 tracks" on a GPU board)
+                // and on a phone it ellipsises the moment anything else joins it.
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = viewSummary(viewport),
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (viewport.side == Viewport.SIDE_BOTH)
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
     }
+}
+
+/** Which side of the board is showing, and how far in. Printed in the bar. */
+private fun viewSummary(viewport: Viewport): String {
+    val side = when (viewport.side) {
+        Viewport.SIDE_TOP -> "TOP"
+        Viewport.SIDE_BOTTOM -> "BOTTOM"
+        else -> "BOTH"
+    }
+    val mirror = if (viewport.mirrored) " · MIRRORED" else ""
+    return "$side$mirror · ${viewport.zoomPercent()}%"
+}
+
+private fun sideIcon(side: Int): Int = when (side) {
+    Viewport.SIDE_TOP -> R.drawable.ic_side_top
+    Viewport.SIDE_BOTTOM -> R.drawable.ic_side_bottom
+    else -> R.drawable.ic_side_both
+}
+
+@Composable
+private fun sideName(side: Int): String = stringResource(
+    when (side) {
+        Viewport.SIDE_TOP -> R.string.side_state_top
+        Viewport.SIDE_BOTTOM -> R.string.side_state_bottom
+        else -> R.string.side_state_both
+    },
+)
+
+/** `C1206 · pad 2 · +1V0_S0`, or the part alone when no pad was picked. */
+@Composable
+private fun selectionSummary(board: BoardModel, selection: BoardSelection): String {
+    val c = selection.component
+    val bits = mutableListOf(board.compName(c))
+    val p = selection.pin
+    if (p in 0 until board.pinCount && board.pinComp[p] == c) {
+        val pad = board.pinName(p).ifEmpty { board.pinNumber(p) }
+        if (pad.isNotEmpty()) bits.add("pad $pad")
+    }
+    val net = selection.net
+    if (net in 0 until board.netCount) {
+        bits.add(board.netName(net))
+    } else if (p in 0 until board.pinCount) {
+        val pn = board.pinNet[p]
+        if (pn in 0 until board.netCount) bits.add(board.netName(pn))
+    }
+    val pins = pluralStringResource(R.plurals.pin_count, board.compPinCount[c], board.compPinCount[c])
+    bits.add(pins)
+    return bits.joinToString(" · ")
+}
+
+/** The control column, in canvas pixels, so Fit can hold it back from the board. */
+@Composable
+private fun controlColumnPx(): Float {
+    val density = LocalDensity.current
+    val width = with(density) { ControlColumnWidth.toPx() }
+    // A landscape or folded canvas that is barely wider than the column would
+    // leave nothing to fit into, so cap the inset at half the canvas.
+    val screen = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    return minOf(width, screen * 0.5f)
 }

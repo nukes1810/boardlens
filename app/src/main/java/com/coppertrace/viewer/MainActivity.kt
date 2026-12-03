@@ -11,7 +11,6 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,7 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.coppertrace.viewer.core.BoardNative
+import com.coppertrace.viewer.core.ViewSettings
 import com.coppertrace.viewer.ui.BoardScreen
+import com.coppertrace.viewer.ui.CopperTraceTheme
+import com.coppertrace.viewer.ui.applyWindowColours
 import com.coppertrace.viewer.viewmodel.BoardViewModel
 import com.coppertrace.viewer.viewmodel.LoadState
 
@@ -38,9 +40,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Before anything is drawn: the XML theme has to commit to one window
+        // colour, and a light board opening over a dark one flashes.
+        applyWindowColours(this, ViewSettings(this).lightCanvas)
+
         if (!BoardNative.isAvailable) {
             Log.e(TAG, "native library failed to load")
-            setContent { NativeMissing() }
+            setContent { CopperTraceTheme(ViewSettings(this).lightCanvas) { NativeMissing() } }
             return
         }
 
@@ -92,11 +98,9 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun NativeMissing() {
-    MaterialTheme {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(text = stringResource(R.string.native_library_missing))
-            }
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Text(text = stringResource(R.string.native_library_missing))
         }
     }
 }

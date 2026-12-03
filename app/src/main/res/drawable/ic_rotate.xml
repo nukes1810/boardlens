@@ -1,0 +1,17 @@
+﻿<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- A three-quarter turn with an arrowhead: says "spin the board" without
+         printing the number, which is what this button used to do. Compose tints
+         it, so the fill is white and the tint does the rest. -->
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M12,5 A7,7 0 1 1 5,12" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M5,8.8 L7.6,13 L2.4,13 Z" />
+</vector>
