@@ -42,14 +42,15 @@ class RenderProbeTest {
     private var bg = Color(0x07090A)
     private var edgeC = Color(0x31404A)
     private var artworkC = Color(0x31404A, true).let { Color(it.red, it.green, it.blue, 0x4D) }
-    private var partStroke = Color(0x8FA3AE)
+    private var partStroke = Color(0x8F, 0xA3, 0xAE, 0xB3)
     private var partFill = Color(0x1A2430)
     private var partText = Color(0xFFBFD4E0.toInt())
-    private var pinC = Color(0xFFE9B38C.toInt())
-    private var copperTop = Color(0xFFD2603C.toInt())
-    private var copperBottom = Color(0xFF3C7FD2.toInt())
-    private var viaTop = Color(0xFFD2603C.toInt())
-    private var viaBottom = Color(0xFF3C7FD2.toInt())
+    private var pinC = Color(0xE9, 0xB3, 0x8C, 0xE6)
+    private var pinEdgeC = Color(0x07090A)
+    private var copperTop = Color(0xD2, 0x60, 0x3C, 0xD9)
+    private var copperBottom = Color(0x3C, 0x7F, 0xD2, 0xD9)
+    private var viaTop = Color(0xD2, 0x60, 0x3C, 0xB3)
+    private var viaBottom = Color(0x3C, 0x7F, 0xD2, 0xB3)
     private var mechC = Color(0x6E8290)
     /** Set while the probe wants every draw call that lands off the board named. */
     private var reportOffBoard = false
@@ -66,6 +67,7 @@ class RenderProbeTest {
         partFill = Color(0xE7E9EC)
         partText = Color(0xFF12171C.toInt())
         pinC = Color(0xFF23282E.toInt())
+        pinEdgeC = Color(0xF2F3F5)
         copperTop = Color(0xC2, 0x60, 0x3C, 0x66)
         copperBottom = Color(0x3C, 0x6F, 0xC2, 0x66)
         pourTop = Color(0xC2, 0x60, 0x3C, 0x2E)
@@ -205,6 +207,27 @@ class RenderProbeTest {
         }
 
         fun drawPads(g: java.awt.Graphics2D, vp: View) {
+            // BoardRenderer strokes every pad in the background colour once the
+            // largest pad it actually drew this frame is big enough to carry the
+            // line. The board-wide maximum would be wrong: one 92 mm mounting tab
+            // switches the line on at fit zoom, where it eats the pads it is meant
+            // to separate. The probe gates on the same number.
+            var maxPadPx = 0f
+            for (p in 0 until b.pinCount) {
+                val px = vp.sx(b.pinX[p])
+                val py = vp.sy(b.pinY[p])
+                if (px < -20 || py < -20 || px > vp.w + 20 || py > vp.h + 20) continue
+                // Only pads that land in the filled pad path count: vias are rings
+                // and mechanical group pads are stroked, and neither is stroked by
+                // the background-coloured edge.
+                if (b.pinVia(p)) continue
+                val owner = b.pinComp[p]
+                if (owner >= 0 && b.compScattered(owner)) continue
+                val r = b.pinDiameter[p] * vp.scale
+                if (r < 1.2f) continue
+                if (r > maxPadPx) maxPadPx = r
+            }
+            val padEdge = maxPadPx >= 4f
             // Vias are rings in the layer colour, not filled pads, and a ring under
             // a pixel and a half of radius is not drawn: both exactly as
             // BoardRenderer does it. Drawing them as dark dots at full size is why
@@ -239,8 +262,24 @@ class RenderProbeTest {
                     val rw = max(1f, b.pinPadW[p] * vp.scale)
                     val rh = max(1f, b.pinPadH[p] * vp.scale)
                     g.fillRect((px - rw / 2).toInt(), (py - rh / 2).toInt(), rw.toInt(), rh.toInt())
+                    if (padEdge) {
+                        g.color = pinEdgeC
+                        g.stroke = BasicStroke(1.2f)
+                        g.drawRect(
+                            (px - rw / 2).toInt(), (py - rh / 2).toInt(), rw.toInt(), rh.toInt(),
+                        )
+                        g.color = pinC
+                    }
                 } else {
                     g.fillOval((px - r).toInt(), (py - r).toInt(), (2 * r).toInt(), (2 * r).toInt())
+                    if (padEdge) {
+                        g.color = pinEdgeC
+                        g.stroke = BasicStroke(1.2f)
+                        g.drawOval(
+                            (px - r).toInt(), (py - r).toInt(), (2 * r).toInt(), (2 * r).toInt(),
+                        )
+                        g.color = pinC
+                    }
                 }
             }
 

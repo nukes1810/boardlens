@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- A shape and its reflection about a dashed axis. The button mirrors the
+         board left-to-right, which is how you read the bottom layer as if the card
+         were held up to the light; the "⇄" glyph it used to print said swap. -->
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M12,3 L12,8 M12,10.5 L12,13.5 M12,16 L12,21" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M3.5,7 L9.5,12 L3.5,17 Z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:fillAlpha="0.55"
+        android:pathData="M20.5,7 L14.5,12 L20.5,17 Z" />
+</vector>

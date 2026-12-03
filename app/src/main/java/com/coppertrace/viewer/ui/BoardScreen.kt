@@ -267,31 +267,31 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                         @Suppress("UNUSED_EXPRESSION")
                         revision.intValue
 
-                        ControlButton(
+                        ControlIconButton(
                             onClick = { board?.let { fit(viewport, it, revision, rightInsetPx) } },
-                            label = stringResource(R.string.fit),
+                            iconRes = R.drawable.ic_fit,
                             contentDescription = stringResource(R.string.fit),
                         )
-                        ControlButton(
+                        ControlIconButton(
                             onClick = { measureMode = !measureMode },
-                            label = "↔",
+                            iconRes = R.drawable.ic_measure,
                             contentDescription = stringResource(R.string.measure),
                             active = measureMode,
                         )
-                        ControlButton(
+                        ControlIconButton(
                             onClick = {
                                 if (viewport.zoomAround(1.6f, viewport.canvasWidth / 2f, viewport.canvasHeight / 2f))
                                     revision.intValue++
                             },
-                            label = "+",
+                            iconRes = R.drawable.ic_zoom_in,
                             contentDescription = stringResource(R.string.zoom_in),
                         )
-                        ControlButton(
+                        ControlIconButton(
                             onClick = {
                                 if (viewport.zoomAround(1f / 1.6f, viewport.canvasWidth / 2f, viewport.canvasHeight / 2f))
                                     revision.intValue++
                             },
-                            label = "\u2212",
+                            iconRes = R.drawable.ic_zoom_out,
                             contentDescription = stringResource(R.string.zoom_out),
                         )
                         ControlIconButton(
@@ -302,12 +302,12 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                             iconRes = R.drawable.ic_rotate,
                             contentDescription = stringResource(R.string.rotate),
                         )
-                        ControlButton(
+                        ControlIconButton(
                             onClick = {
                                 viewport.mirrored = !viewport.mirrored
                                 revision.intValue++
                             },
-                            label = "⇄",
+                            iconRes = R.drawable.ic_mirror,
                             contentDescription = stringResource(R.string.mirror),
                             active = viewport.mirrored,
                         )
@@ -646,15 +646,25 @@ private fun InfoBar(
     }
 }
 
-/** Which side of the board is showing, and how far in. Printed in the bar. */
+/**
+ * Which side of the board is showing, and how far in. Printed at the right end of
+ * the chip row.
+ *
+ * The zoom comes first because it is the number you actually glance at, and it
+ * keeps the word "both" away from the start of the string: the net chip two
+ * buttons to the left also says "both", and two of them side by side read as one
+ * label that has gone wrong. Everything here is short on purpose - the chip row
+ * leaves this text about 195 px, which in the monospace face is eleven characters,
+ * so "BOTH · MIRRORED · 100%" used to be cut off mid-word. The mirror state is
+ * shown by its own button lighting up instead.
+ */
 private fun viewSummary(viewport: Viewport): String {
     val side = when (viewport.side) {
-        Viewport.SIDE_TOP -> "TOP"
-        Viewport.SIDE_BOTTOM -> "BOTTOM"
-        else -> "BOTH"
+        Viewport.SIDE_TOP -> "top"
+        Viewport.SIDE_BOTTOM -> "bot"
+        else -> "both"
     }
-    val mirror = if (viewport.mirrored) " · MIRRORED" else ""
-    return "$side$mirror · ${viewport.zoomPercent()}%"
+    return "${viewport.zoomPercent()}% · $side"
 }
 
 /** Label for the net display chip: it shows the mode you are in, and taps cycle it. */

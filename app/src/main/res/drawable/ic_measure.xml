@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- A ruler with graduations: this button starts a two-point distance
+         measurement, and the arrow glyph it used to print read as "pan" or
+         "mirror" depending on who was looking at it. -->
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2"
+        android:strokeLineJoin="round"
+        android:pathData="M3,8 L21,8 L21,16 L3,16 Z" />
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M7,8 L7,11 M11,8 L11,12 M15,8 L15,11 M19,8 L19,11" />
+</vector>

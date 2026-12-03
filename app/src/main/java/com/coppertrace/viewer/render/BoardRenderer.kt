@@ -32,6 +32,14 @@ data class BoardPalette(
     val pin: Color,
     val pinTestPad: Color,
     val pinText: Color,
+    /**
+     * Hairline stroked around every pad once pads are large enough to carry an
+     * edge. Pads on a BGA or a ball grid sit within microns of their neighbours,
+     * and a filled field of them merges into one mass - the grid stops reading as
+     * pads. A line of the background colour between them is the same trick the
+     * part labels use, and it is what keeps the dark canvas legible at 400%.
+     */
+    val pinEdge: Color,
     val selectedPart: Color,
     val selectedPin: Color,
     val netHighlight: Color,
@@ -80,12 +88,13 @@ data class BoardPalette(
             background = Color(0xFF07090A),
             boardOutline = Color(0xFF31404A),
             boardArtwork = Color(0x4D31404A),
-            partOutline = Color(0xFF8FA3AE),
+            partOutline = Color(0xB38FA3AE),
             partFill = Color(0x14A8BFCC),
             partText = Color(0xFFBFD4E0),
-            pin = Color(0xFFE9B38C),
+            pin = Color(0xE6E9B38C),
             pinTestPad = Color(0xFF7FD4A0),
             pinText = Color(0xFFD9E6EE),
+            pinEdge = Color(0xFF07090A),
             selectedPart = Color(0xFF35C2FF),
             selectedPin = Color(0xFFFFD54F),
             netHighlight = Color(0xFFFFC107),
@@ -97,10 +106,24 @@ data class BoardPalette(
              * draw site, which uses the same trick as the part labels.
              */
             netWeb = Color(0xF2FFFFFF),
-            copperTop = Color(0xFFD2603C),
-            copperBottom = Color(0xFF3C7FD2),
-            viaTop = Color(0xFFD2603C),
-            viaBottom = Color(0xFF3C7FD2),
+            /**
+             * Copper at 85% rather than full strength. On a GPU card most of what
+             * is on screen at 400% is copper, and at full opacity it is the
+             * brightest thing on the canvas: the pads you can actually tap and the
+             * designators you are trying to read both lose to it. Half a step back
+             * keeps the routing legible as routing and puts the pads back on top.
+             */
+            copperTop = Color(0xD9D2603C),
+            copperBottom = Color(0xD93C7FD2),
+            /**
+             * Via rings at three-quarter strength. On a dense BGA region there are
+             * more via rings than pads, and at full opacity they are the same
+             * orange as the tracks, so the picture becomes a field of circles and
+             * the pads you can actually click stop standing out. The rings still
+             * follow the layer colour, they just sit behind the copper.
+             */
+            viaTop = Color(0xB3D2603C),
+            viaBottom = Color(0xB33C7FD2),
             mechanicalPad = Color(0xFF6E8290),
             pourTop = Color(0x40D2603C),
             pourBottom = Color(0x403C7FD2),
@@ -140,6 +163,7 @@ data class BoardPalette(
             pin = Color(0xFF23282E),
             pinTestPad = Color(0xFF2F7D57),
             pinText = Color(0xFF12171C),
+            pinEdge = Color(0xFFF2F3F5),
             selectedPart = Color(0xFF0A84C4),
             selectedPin = Color(0xFFB26B00),
             netHighlight = Color(0xFFD1221F),
@@ -185,6 +209,16 @@ object BoardRenderer {
      * once they are big enough to be the thing the user is looking at.
      */
     private const val MIN_VIA_PX = 1.6f
+
+    /**
+     * Width of the background-coloured line drawn around pads, and the smallest
+     * screen radius the largest pad in view can have before that line is drawn at
+     * all. Below the threshold the line is a third of the pad's own size and it
+     * deletes the pad instead of separating it from its neighbour, which is the
+     * opposite of what it is for.
+     */
+    private const val PAD_EDGE_PX = 1.2f
+    private const val PAD_EDGE_MIN_PAD_PX = 4f
 
     /**
      * Ratsnest line width, in screen pixels. It stays a hairline at every zoom:
@@ -528,6 +562,12 @@ object BoardRenderer {
             viaTopPath.reset()
             viaBottomPath.reset()
             mechPadPath.reset()
+            // Largest pad that actually lands in the filled pad path this frame. The
+            // background-coloured edge is only worth drawing once pads are big
+            // enough to carry it, and the board-wide maximum is useless here: one
+            // 92 mm bracket tab would switch the line on at fit zoom, where it eats
+            // the pads it is supposed to separate.
+            var maxPadPx = 0f
             for (hit in 0 until pinHitCount) {
                 val p = pinHits[hit]
                 if (!sideMatches(board.pinSide(p), vp.side)) continue
@@ -556,10 +596,20 @@ object BoardRenderer {
                     else -> pinPath
                 }
                 addPadToPath(target, board, p, vp, bx, by, r)
+                if (target === pinPath && r > maxPadPx) maxPadPx = r
                 pinsDrawn++
             }
             fillPaint.color = palette.pin.toArgb()
             native.drawPath(pinPath, fillPaint)
+            // A ball grid's pads sit within microns of each other, so filled they
+            // merge into one mass and the grid stops reading as pads. Once they are
+            // big enough to carry an edge, a hairline of the background colour
+            // around each one puts the gaps back. Same trick as the label halos.
+            if (maxPadPx >= PAD_EDGE_MIN_PAD_PX) {
+                strokePaint.color = palette.pinEdge.toArgb()
+                strokePaint.strokeWidth = PAD_EDGE_PX
+                native.drawPath(pinPath, strokePaint)
+            }
             fillPaint.color = palette.pinTestPad.toArgb()
             native.drawPath(testPadPath, fillPaint)
             // Ring colour follows the via's layer, so a top via and the bottom via

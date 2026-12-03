@@ -20,33 +20,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
- * Square button used for the floating board controls (fit, rotate, side, ...).
+ * Square button used for the floating board controls (fit, measure, zoom, rotate,
+ * mirror, side, theme).
  *
  * These sit on top of the board, so they are drawn as a solid tile with a visible
- * edge. A translucent tile over a light canvas is the one place where a control
- * stops reading as a control: on the near-white board a semi-transparent light
- * button is the same colour as the board behind it and looks like a blank patch
- * rather than something to press.
+ * edge and a vector icon rather than a text glyph: the column is the only thing
+ * telling you which way round the card is showing, and "⇄" or "↔" meant different
+ * things to different people. A translucent tile over a light canvas is the one
+ * place where a control stops reading as a control: on the near-white board a
+ * semi-transparent light button is the same colour as the board behind it and
+ * looks like a blank patch rather than something to press.
  */
-@Composable
-fun ControlButton(
-    onClick: () -> Unit,
-    label: String,
-    contentDescription: String,
-    active: Boolean = false,
-) {
-    ControlBox(onClick = onClick, contentDescription = contentDescription, active = active) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurface,
-        )
-    }
-}
-
-/** [ControlButton] with a vector icon instead of a glyph, for the icons that a text character cannot express. */
 @Composable
 fun ControlIconButton(
     onClick: () -> Unit,
