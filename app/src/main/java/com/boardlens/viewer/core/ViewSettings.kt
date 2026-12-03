@@ -78,8 +78,47 @@ class ViewSettings(context: Context) {
         get() = prefs.getBoolean(KEY_MEASURE_MILS, false)
         set(value) = prefs.edit().putBoolean(KEY_MEASURE_MILS, value).apply()
 
+    /**
+     * Whether the microscope camera panel is open. Persisted so a bench setup
+     * - board open, camera on, panel on the left - comes back as it was left.
+     */
+    var cameraEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CAMERA_ON, false)
+        set(value) = prefs.edit().putBoolean(KEY_CAMERA_ON, value).apply()
+
+    /** Which edge of the board the camera panel docks to. See [CameraEdge]. */
+    var cameraEdge: Int
+        get() = prefs.getInt(KEY_CAMERA_EDGE, CameraEdge.TOP)
+        set(value) = prefs.edit().putInt(KEY_CAMERA_EDGE, value).apply()
+
+    /**
+     * Feed rotation in degrees, stepped by 90. Microscope bodies mount the
+     * camera at any angle; this is how the image is brought back level.
+     */
+    var cameraRotation: Int
+        get() = prefs.getInt(KEY_CAMERA_ROT, 0)
+        set(value) = prefs.edit().putInt(KEY_CAMERA_ROT, value).apply()
+
+    /**
+     * Horizontal flip of the feed. Many microscope optical paths leave the
+     * image mirrored; this is the switch that catches it.
+     */
+    var cameraMirrored: Boolean
+        get() = prefs.getBoolean(KEY_CAMERA_MIRROR, false)
+        set(value) = prefs.edit().putBoolean(KEY_CAMERA_MIRROR, value).apply()
+
+    /** Alignment crosshair drawn over the feed. */
+    var cameraCrosshair: Boolean
+        get() = prefs.getBoolean(KEY_CAMERA_CROSS, true)
+        set(value) = prefs.edit().putBoolean(KEY_CAMERA_CROSS, value).apply()
+
     companion object {
         private const val PREFERENCES = "view"
+        private const val KEY_CAMERA_ON = "cameraOn"
+        private const val KEY_CAMERA_EDGE = "cameraEdge"
+        private const val KEY_CAMERA_ROT = "cameraRotation"
+        private const val KEY_CAMERA_MIRROR = "cameraMirrored"
+        private const val KEY_CAMERA_CROSS = "cameraCrosshair"
         private const val KEY_LIGHT = "lightCanvas"
         private const val KEY_PINS = "showPins"
         private const val KEY_LABELS = "showLabels"
@@ -129,4 +168,17 @@ object NetDisplay {
         WEB -> BOTH
         else -> TRACES
     }
+}
+
+/**
+ * Which edge of the board area the camera panel docks to. The choice is a
+ * bench-layout choice: the camera cable comes out of the microscope on one
+ * side, and the panel wants to sit on that side so the cable is not pulled
+ * across the board.
+ */
+object CameraEdge {
+    const val TOP = 0
+    const val BOTTOM = 1
+    const val LEFT = 2
+    const val RIGHT = 3
 }

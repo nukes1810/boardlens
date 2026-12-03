@@ -1,5 +1,7 @@
 package com.boardlens.viewer.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -37,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +59,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.boardlens.viewer.R
 import com.boardlens.viewer.core.BoardModel
+import com.boardlens.viewer.core.CameraEdge
+import com.boardlens.viewer.core.CameraFeed
 import com.boardlens.viewer.core.LabelSize
 import com.boardlens.viewer.core.MeasurePoint
 import com.boardlens.viewer.core.Measurement
@@ -68,6 +74,7 @@ import com.boardlens.viewer.viewmodel.BoardViewModel
 import com.boardlens.viewer.viewmodel.LoadState
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Width of the floating control column, including its end padding. */
 private val ControlColumnWidth = 56.dp
@@ -144,6 +151,35 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
     var padPick by remember(board) { mutableStateOf<PadPick?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Microscope camera panel. Position, rotation and mirror are persisted -
+    // a bench setup comes back as it was left. Sync (follow the board's
+    // rotation) and the feed itself are session state.
+    val uiScope = rememberCoroutineScope()
+    val cameraFeed = remember { CameraFeed(context) }
+    var cameraOn by remember { mutableStateOf(settings.cameraEnabled) }
+    var cameraEdge by remember { mutableStateOf(settings.cameraEdge) }
+    var cameraRotation by remember { mutableStateOf(settings.cameraRotation) }
+    var cameraMirrored by remember { mutableStateOf(settings.cameraMirrored) }
+    var cameraCrosshair by remember { mutableStateOf(settings.cameraCrosshair) }
+    var cameraSync by remember { mutableStateOf(false) }
+
+    // The panel needs the runtime CAMERA permission; the menu item asks for
+    // it once and only opens the panel if it is granted.
+    val cameraPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            cameraOn = true
+            settings.cameraEnabled = true
+        } else {
+            uiScope.launch {
+                snackbarHostState.showSnackbar(
+                    context.getString(R.string.camera_permission_needed),
+                )
+            }
+        }
+    }
 
     // The distance printed on the board next to the dimension line. It is
     // board-space, so it does not change while panning or zooming, and it is
@@ -234,6 +270,26 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text(stringResource(R.string.camera)) },
+                                onClick = {
+                                    showMenu = false
+                                    if (cameraOn) {
+                                        cameraOn = false
+                                        settings.cameraEnabled = false
+                                    } else if (context.checkSelfPermission(
+                                            android.Manifest.permission.CAMERA,
+                                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        cameraOn = true
+                                        settings.cameraEnabled = true
+                                    } else {
+                                        cameraPermission.launch(
+                                            android.Manifest.permission.CAMERA,
+                                        )
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.how_to_use)) },
                                 onClick = {
                                     showMenu = false
@@ -267,7 +323,10 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
             },
         ) { padding ->
             Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                // The board and everything floating over it, so the camera
+                // panel can be placed beside it without duplicating the tree.
+                val boardArea: @Composable (Modifier) -> Unit = { mod ->
+                Box(modifier = mod) {
                     BoardCanvas(
                         board = board,
                         viewport = viewport,
@@ -511,6 +570,72 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                         }
                     }
                 }
+                }
+
+                if (cameraOn) {
+                    // The panel takes a little under half the canvas: enough
+                    // to see a board under a scope, not enough to bury the
+                    // boardview it is being compared against.
+                    val cameraPanel: @Composable (Modifier) -> Unit = { mod ->
+                        CameraPanel(
+                            feed = cameraFeed,
+                            rotationDeg = if (cameraSync) viewport.rotationDeg.toInt()
+                            else cameraRotation,
+                            mirrored = if (cameraSync) viewport.mirrored else cameraMirrored,
+                            crosshair = cameraCrosshair,
+                            sync = cameraSync,
+                            onRotate = {
+                                cameraRotation = (cameraRotation + 90) % 360
+                                settings.cameraRotation = cameraRotation
+                            },
+                            onMirror = {
+                                cameraMirrored = !cameraMirrored
+                                settings.cameraMirrored = cameraMirrored
+                            },
+                            onToggleCrosshair = {
+                                cameraCrosshair = !cameraCrosshair
+                                settings.cameraCrosshair = cameraCrosshair
+                            },
+                            onToggleSync = { cameraSync = !cameraSync },
+                            onClose = {
+                                cameraOn = false
+                                settings.cameraEnabled = false
+                            },
+                            onMessage = { msg ->
+                                uiScope.launch { snackbarHostState.showSnackbar(msg) }
+                            },
+                            modifier = mod,
+                        )
+                    }
+                    when (cameraEdge) {
+                        CameraEdge.TOP -> Column(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        ) {
+                            cameraPanel(Modifier.weight(0.42f).fillMaxWidth())
+                            boardArea(Modifier.weight(1f).fillMaxWidth())
+                        }
+                        CameraEdge.LEFT -> Row(
+                            modifier = Modifier.weight(1f).fillMaxSize(),
+                        ) {
+                            cameraPanel(Modifier.weight(0.42f).fillMaxHeight())
+                            boardArea(Modifier.weight(1f).fillMaxSize())
+                        }
+                        CameraEdge.RIGHT -> Row(
+                            modifier = Modifier.weight(1f).fillMaxSize(),
+                        ) {
+                            boardArea(Modifier.weight(1f).fillMaxSize())
+                            cameraPanel(Modifier.weight(0.42f).fillMaxHeight())
+                        }
+                        else -> Column(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        ) {
+                            boardArea(Modifier.weight(1f).fillMaxWidth())
+                            cameraPanel(Modifier.weight(0.42f).fillMaxWidth())
+                        }
+                    }
+                } else {
+                    boardArea(Modifier.weight(1f).fillMaxWidth())
+                }
 
                 InfoBar(
                     board = board,
@@ -596,6 +721,11 @@ fun BoardScreen(viewModel: BoardViewModel, onOpenFile: () -> Unit) {
                 onKeepScreenOn = {
                     keepScreenOn = it
                     settings.keepScreenOn = it
+                },
+                cameraEdge = cameraEdge,
+                onCameraEdge = {
+                    cameraEdge = it
+                    settings.cameraEdge = it
                 },
                 onDismiss = { showSettings = false },
             )

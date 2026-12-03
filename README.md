@@ -37,6 +37,12 @@ say so.
 - **Interaction** — pinch zoom, drag pan, double-tap to fit, rotate, mirror,
   top/bottom/both sides, toggle pins / copper / pours, tap a part to inspect it,
   search parts and nets and jump to them, highlight a net.
+- **Microscope camera** — a live feed docked to any edge of the board
+  (`ui/CameraPanel.kt`), from a USB microscope camera (UVC shows up as a
+  `LENS_FACING_EXTERNAL` camera on Android 12+) or the phone's own rear
+  camera. Rotate and mirror the image to line it up with the board, hold it
+  still while probing, overlay an alignment crosshair, take a snapshot to
+  `Pictures/BoardLens` and record video to `Movies/BoardLens`.
 
 ## Building
 

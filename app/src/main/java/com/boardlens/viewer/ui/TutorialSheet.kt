@@ -42,6 +42,7 @@ fun TutorialSheet(onDismiss: () -> Unit) {
             TutorialSection(stringResource(R.string.tutorial_tap_title), stringResource(R.string.tutorial_tap))
             TutorialSection(stringResource(R.string.tutorial_search_title), stringResource(R.string.tutorial_search))
             TutorialSection(stringResource(R.string.tutorial_measure_title), stringResource(R.string.tutorial_measure))
+            TutorialSection(stringResource(R.string.tutorial_camera_title), stringResource(R.string.tutorial_camera))
         }
     }
 }

@@ -38,6 +38,8 @@ fun SettingsSheet(
     onMeasureMils: (Boolean) -> Unit,
     keepScreenOn: Boolean,
     onKeepScreenOn: (Boolean) -> Unit,
+    cameraEdge: Int,
+    onCameraEdge: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -103,6 +105,24 @@ fun SettingsSheet(
             SettingRow(stringResource(R.string.setting_keep_screen_on)) {
                 Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOn)
             }
+
+            SettingStack(stringResource(R.string.setting_camera_position)) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val names = intArrayOf(
+                        R.string.camera_pos_top,
+                        R.string.camera_pos_bottom,
+                        R.string.camera_pos_left,
+                        R.string.camera_pos_right,
+                    )
+                    for (i in names.indices) {
+                        SegmentedButton(
+                            selected = cameraEdge == i,
+                            onClick = { onCameraEdge(i) },
+                            shape = SegmentedButtonDefaults.itemShape(index = i, count = names.size),
+                        ) { Text(stringResource(names[i])) }
+                    }
+                }
+            }
         }
     }
 }
@@ -120,6 +140,19 @@ private fun SettingRow(label: String, control: @Composable () -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f).padding(end = 12.dp),
         )
+        control()
+    }
+}
+
+/**
+ * The same labelled row, stacked: four choices side by side are too wide to
+ * share a line with their name, and squeezing the name to one letter per
+ * line is what happens when they try.
+ */
+@Composable
+private fun SettingStack(label: String, control: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(text = label, style = MaterialTheme.typography.bodyMedium)
         control()
     }
 }

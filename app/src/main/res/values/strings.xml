@@ -115,4 +115,31 @@
         <item quantity="one">%1$d pin</item>
         <item quantity="other">%1$d pins</item>
     </plurals>
+
+    <string name="camera">Camera</string>
+    <string name="camera_starting">Starting camera…</string>
+    <string name="camera_permission_needed">BoardLens needs camera permission to show the feed.</string>
+    <string name="camera_none">No camera found. Plug in the USB microscope camera and toggle Camera off and on.</string>
+    <string name="camera_lost">Camera was unplugged or taken by another app.</string>
+    <string name="camera_error">The camera refused to start. Try toggling Camera off and on.</string>
+    <string name="camera_rotate">Rotate the camera image</string>
+    <string name="camera_mirror">Flip the camera image</string>
+    <string name="camera_freeze">Hold the picture still while you probe</string>
+    <string name="camera_snapshot">Take a snapshot</string>
+    <string name="camera_record">Record a video</string>
+    <string name="camera_stop_record">Stop recording</string>
+    <string name="camera_crosshair">Show the alignment crosshair</string>
+    <string name="camera_sync">Turn the camera to match the board view</string>
+    <string name="camera_saved">Snapshot saved to Pictures/BoardLens</string>
+    <string name="camera_video_saved">Video saved to Movies/BoardLens</string>
+    <string name="camera_snapshot_failed">The snapshot could not be saved.</string>
+    <string name="camera_record_failed">Recording could not be started.</string>
+    <string name="setting_camera_position">Camera panel position</string>
+    <string name="camera_pos_top">Top</string>
+    <string name="camera_pos_bottom">Bottom</string>
+    <string name="camera_pos_left">Left</string>
+    <string name="camera_pos_right">Right</string>
+
+    <string name="tutorial_camera_title">Microscope camera</string>
+    <string name="tutorial_camera">Menu, then Camera, opens a live feed from a USB microscope camera (or the phone\'s own camera) next to the board. Pick which edge it docks to in Settings. The panel\'s buttons rotate and flip the image to match the board, hold it still while you probe, show an alignment crosshair, take a snapshot and record video - snapshots go to Pictures/BoardLens, videos to Movies/BoardLens.</string>
 </resources>
